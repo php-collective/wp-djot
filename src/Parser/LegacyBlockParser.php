@@ -226,25 +226,9 @@ class LegacyBlockParser extends BlockParser
         }
 
         $closed = $source . "\n" . implode("\n", $fences);
-        if ($this->isOneBlock($closed)) {
-            return $closed;
-        }
+        $probe = (new self(markdownMode: $this->markdownMode))->parse($closed . "\n\nx")->getChildren();
 
-        // On the last line an opener such as `~~~ php [file]` is text, and it opens a block once a line follows.
-        $opener = $this->fencedBlockParser->parseCodeFenceOpener(substr($source, (int)strrpos("\n" . $source, "\n")));
-        if ($opener === null || $opener['info'] === '') {
-            return null;
-        }
-        $closed = $source . "\n" . implode("\n", [$opener['indent'] . $opener['fence'], ...$fences]);
-
-        return $this->isOneBlock($closed) ? $closed : null;
-    }
-
-    private function isOneBlock(string $source): bool
-    {
-        $children = (new self(markdownMode: $this->markdownMode))->parse($source . "\n\nx")->getChildren();
-
-        return ($children[1] ?? null) instanceof Paragraph;
+        return ($probe[1] ?? null) instanceof Paragraph ? $closed : null;
     }
 
     /**

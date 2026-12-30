@@ -771,7 +771,6 @@ class ConverterTest extends TestCase
             'unclosed tab' => [":::: tabs\n::: tab \"A\"\nx", ":::: tabs\n::: tab \"A\"\nx\n:::\n::::"],
             'unclosed raw block in a tab' => [":::: tabs\n::: tab\ny\n\n``` =html\nx", ":::: tabs\n::: tab\ny\n\n``` =html\nx\n```\n:::\n::::"],
             'Markdown mode' => ["::: code-group\ntext\n~~~ php\nx", "::: code-group\ntext\n~~~ php\nx\n~~~\n:::", true],
-            'filename at the end' => ["::: code-group\n~~~ [B]\ny\n~~~\n~~~ php [A]", "::: code-group\n~~~ [B]\ny\n~~~\n~~~ php [A]\n~~~\n:::"],
             'blank lines at the end of unclosed code' => ["> ::: code-group\n> ~~~ php\n> a\n>\n>\n\nOutside", "::: code-group\n~~~ php\na\n\n\n~~~\n:::"],
             'collapsed reference' => [
                 ":::: tabs\n::: tab\n[Read][] ![Read][]\n:::\n::::\n\n[Read]: https://example.com",
@@ -811,6 +810,18 @@ class ConverterTest extends TestCase
                 ":::: tabs\n::: tab\n[Intro][]\n:::\n::::",
             ],
         ];
+    }
+
+    public function testEditorKeepsAGroupThatEndsInACodeOpener(): void
+    {
+        $markdown = new Converter(markdownMode: true);
+        foreach (["::: code-group\n~~~ php [A]", ":::: tabs\n::: tab \"A\"\ntext\n\n~~~ php [A]"] as $djot) {
+            foreach ([$this->converter, $markdown] as $converter) {
+                preg_match('/<div[^>]* data-djot-src="([^"]*)"/', $converter->convertExcerpt($djot), $matches);
+
+                $this->assertSame($djot, html_entity_decode($matches[1] ?? ''));
+            }
+        }
     }
 
     public function testEditorPutsDefinitionsBeforeAGroupThatStaysOpen(): void

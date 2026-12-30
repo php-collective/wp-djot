@@ -634,6 +634,27 @@ class ConverterTest extends TestCase
         $this->assertStringNotContainsString('{abbr}', $html);
     }
 
+    public function testFeedLeavesOutPageOnlyMarkup(): void
+    {
+        $converter = new Converter(tocEnabled: true, tocMinLevel: 1, permalinksEnabled: true, mermaidEnabled: true);
+        $djot = "# Title\n\n``` mermaid\ngraph TD; A-->B\n```";
+
+        $GLOBALS['wp_test_is_feed'] = true;
+        try {
+            $feed = $converter->convertArticle($djot);
+        } finally {
+            unset($GLOBALS['wp_test_is_feed']);
+        }
+        $page = $converter->convertArticle($djot);
+
+        foreach (['wpdjot-toc', 'wpdjot-permalink', 'class="mermaid"'] as $marker) {
+            $this->assertStringContainsString($marker, $page);
+            $this->assertStringNotContainsString($marker, $feed);
+        }
+        $this->assertStringContainsString('<h1>Title</h1>', $feed);
+        $this->assertStringContainsString('graph TD;', html_entity_decode(strip_tags($feed)));
+    }
+
     public function testCodeBlockFilename(): void
     {
         // Use convertArticle() which has TorchlightExtension with filename support

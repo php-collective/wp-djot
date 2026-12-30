@@ -30,7 +30,7 @@ Customize the Djot converter instance. Useful for adding custom render handlers.
 
 ```php
 add_filter('wpdjot_converter', function(\Djot\DjotConverter $converter, string $context): \Djot\DjotConverter {
-    // $context is 'article' or 'comment'
+    // $context is 'article', 'feed', 'comment' or 'excerpt'
     // Add custom render handlers, modify settings, etc.
     return $converter;
 }, 10, 2);

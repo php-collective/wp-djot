@@ -131,6 +131,36 @@ $wpdjot_check('mermaid enqueued on singular post using it', $wpdjot_mermaid_enqu
 $wpdjot_check('mermaid skipped on singular post without it', !$wpdjot_mermaid_enqueued(['p' => $wpdjot_plain_post]));
 $wpdjot_check('mermaid skipped on archive views', !$wpdjot_mermaid_enqueued([]));
 
+// A feed carries rendered HTML, for full-content Djot posts and for the shortcode.
+$wpdjot_feed_post = wp_insert_post([
+    'post_title' => 'Feed integration check',
+    'post_status' => 'publish',
+    'post_content' => "# Feed heading\n\n``` php\n\$a = 1;\n```",
+]);
+$wpdjot_prev_query = $GLOBALS['wp_query'];
+$wpdjot_with_feed = array_merge(is_array($wpdjot_prev_options) ? $wpdjot_prev_options : [], [
+    'enable_posts' => true,
+    'process_full_content' => true,
+    'permalinks_enabled' => true,
+]);
+update_option('wpdjot_settings', $wpdjot_with_feed);
+$wpdjot_feed_plugin = new \WpDjot\Plugin();
+$wpdjot_feed_plugin->init();
+$GLOBALS['wp_query'] = new WP_Query(['feed' => 'rss2']);
+$GLOBALS['wp_query']->is_feed = true;
+$GLOBALS['post'] = get_post($wpdjot_feed_post);
+setup_postdata($GLOBALS['post']);
+$wpdjot_feed_html = $wpdjot_feed_plugin->filterContent($GLOBALS['post']->post_content);
+$wpdjot_check(
+    'feed renders Djot without permalinks',
+    str_contains($wpdjot_feed_html, '<h1') && str_contains($wpdjot_feed_html, '<pre')
+        && !str_contains($wpdjot_feed_html, 'wpdjot-permalink') && !str_contains($wpdjot_feed_html, '```'),
+    $wpdjot_snippet($wpdjot_feed_html),
+);
+$GLOBALS['wp_query'] = $wpdjot_prev_query;
+wp_reset_postdata();
+wp_delete_post($wpdjot_feed_post, true);
+
 // Diagrams do not render in comments (the comment profile gates the
 // extension), so comment content deliberately does not factor into the
 // sniff.

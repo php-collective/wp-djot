@@ -181,16 +181,10 @@ class Converter
         $smartQuotesLocale = $this->smartQuotesLocale === 'auto' ? $this->getWpLocale() : $this->smartQuotesLocale;
         $smartQuotesKey = (!$roundTripMode && $smartQuotesLocale !== 'en') ? '_sq_' . $smartQuotesLocale : '';
         $headingShiftKey = $this->headingShift > 0 ? '_hs' . $this->headingShift : '';
-        // Not in a feed, though the gain is smaller here than for the TOC and
-        // permalinks above, and worth stating accurately: the container already
-        // carries the source as visible text, so no content is lost either way.
-        // What the code-block fallback buys is that it DECLARES the block is
-        // code, and that it escapes the arrow - `-->` sits unescaped inside the
-        // interactive form, and that is an HTML comment closer for whatever
-        // sanitizer a feed reader happens to run.
         $mermaidKey = $this->mermaidEnabled && $context !== 'comment' && $context !== 'feed' ? '_mermaid' : '';
         $roundTripKey = $roundTripMode ? '_rt' : '';
-        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey;
+        $feedKey = $context === 'feed' ? '_feed' : '';
+        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey;
 
         if (!isset($this->profileConverters[$key])) {
             // 'none' means no profile restrictions at all
@@ -227,7 +221,7 @@ class Converter
             //            and falls back so a broken post still renders for visitors.
             //            Only enabled for the article path so a single broken comment or
             //            excerpt can't throw a whole page.
-            $strict = ($context === 'article');
+            $strict = in_array($context, ['article', 'feed'], true);
             $converter = new DjotConverter(
                 safeMode: $safeMode,
                 profile: $profile,
@@ -397,26 +391,9 @@ class Converter
      */
     public function convertArticle(string $djot): string
     {
-        return $this->convertInContext($djot, 'article');
-    }
-
-    /**
-     * Render for the current request: the feed context when this is a feed,
-     * the article context otherwise.
-     *
-     * The feed context differs in what it leaves OUT rather than how it parses.
-     * A table of contents is `#anchor` links into a page the reader is not on,
-     * a heading permalink is a hover affordance needing CSS a feed does not
-     * carry, and a Mermaid container needs a script that does not run there -
-     * so all three are omitted and the diagram falls back to a code block.
-     */
-    public function convertFeedOrArticle(string $djot): string
-    {
-        return $this->convertInContext($djot, is_feed() ? 'feed' : 'article');
-    }
-
-    private function convertInContext(string $djot, string $context): string
-    {
+        // Feed readers have neither the page's anchors nor its CSS and scripts,
+        // so the feed context leaves out the TOC, permalinks and Mermaid containers.
+        $context = is_feed() ? 'feed' : 'article';
         $djot = $this->preProcess($djot, true);
         $converter = $this->getProfileConverter($this->postProfile, false, $context);
 
@@ -869,7 +846,7 @@ class Converter
             error_log(sprintf('[wpdjot] post=%d %s', $postId, (string)$warning));
         }
 
-        if (!function_exists('is_user_logged_in') || !is_user_logged_in()) {
+        if (is_feed() || !function_exists('is_user_logged_in') || !is_user_logged_in()) {
             return $html;
         }
         if (!function_exists('current_user_can') || !current_user_can('edit_posts')) {

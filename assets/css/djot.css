@@ -1083,6 +1083,24 @@ figure.wpdjot-embed figcaption {
     display: block;
 }
 
+/* wpautop() leaves an empty paragraph behind the labels */
+.djot-content .code-group > p:empty,
+.djot-content .tabs > p:empty {
+    display: none;
+}
+
+/* Content beside the code blocks */
+.djot-content .code-group > :not(.code-group-radio, .code-group-label, .code-group-panel) {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 0.75rem 1rem;
+}
+
+.djot-content .code-group-panel ~ :not(.code-group-panel) {
+    order: 2;
+}
+
 /* ==========================================================================
    Tabs (General Tabbed Content)
    ========================================================================== */
@@ -1145,6 +1163,18 @@ figure.wpdjot-embed figcaption {
 .djot-content .tabs-radio:nth-of-type(4):checked ~ .tabs-panel:nth-of-type(4),
 .djot-content .tabs-radio:nth-of-type(5):checked ~ .tabs-panel:nth-of-type(5) {
     display: block;
+}
+
+/* Content beside the tabs */
+.djot-content .tabs > :not(.tabs-radio, .tabs-label, .tabs-panel) {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 0.75rem 1rem;
+}
+
+.djot-content .tabs-panel ~ :not(.tabs-panel) {
+    order: 2;
 }
 
 /* Dark mode for code groups and tabs */

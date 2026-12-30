@@ -7,6 +7,7 @@ namespace WpDjot\Test\TestCase;
 use Djot\DjotConverter;
 use Djot\Event\RenderEvent;
 use Djot\Node\Inline\Text;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WpDjot\Converter;
 
@@ -653,6 +654,119 @@ class ConverterTest extends TestCase
         }
         $this->assertStringContainsString('<h1>Title</h1>', $feed);
         $this->assertStringContainsString('graph TD;', html_entity_decode(strip_tags($feed)));
+    }
+
+    public function testCommentKeepsSymbolsAsText(): void
+    {
+        $html = $this->converter->convertComment('Start at 14:17:11 :+1:');
+
+        $this->assertStringContainsString('<p>Start at 14:17:11 :+1:</p>', $html);
+    }
+
+    public function testEditorCodeBlockHasNoExtraLine(): void
+    {
+        $html = $this->converter->convertExcerpt("``` php\necho 1;\n```");
+
+        $this->assertStringContainsString('>echo 1;</code></pre>', $html);
+    }
+
+    public function testEditorKeepsTheAuthoredCodeFence(): void
+    {
+        $html = $this->converter->convertExcerpt("```php app/User.php\necho 1;\n```");
+
+        $this->assertStringContainsString('<code class="language-php">echo 1;</code>', $html);
+        $this->assertStringContainsString('data-djot-src="```php app/User.php&#10;', $html);
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('editorCodeSourceProvider')]
+    public function testEditorGivesEachCodeBlockItsOwnSource(string $djot, array $expected): void
+    {
+        preg_match_all('/<pre[^>]* data-djot-src="([^"]*)"/', $this->converter->convertExcerpt($djot), $matches);
+
+        $this->assertSame($expected, array_map(static fn (string $source): string => rtrim(html_entity_decode($source)), $matches[1]));
+    }
+
+    /**
+     * @return array<string, array{string, list<string>}>
+     */
+    public static function editorCodeSourceProvider(): array
+    {
+        return [
+            'below a raw block' => ["``` =html\n<b>x</b>\n```\n\n```php a.php\nb\n```", ["```php a.php\nb\n```"]],
+            'nested quotes' => ["> > ***\n> > ``` js jsx\n> > a\n> > ```\n\n``` php\nb\n```", ["``` js jsx\na\n```", "``` php\nb\n```"]],
+            'list item' => ["- x\n\n  ~~~~ php\n  a\n    b\n  ~~~~", ["~~~~ php\na\n  b\n~~~~"]],
+            'longer closing fence' => ["~~~php\na\n~~~~~", ["~~~php\na\n~~~~~"]],
+            'unclosed' => ["- ``` php\n  a", ["``` php\na\n```"]],
+            'tab indentation' => ["- x\n\n\t``` php\n\ta\n\t```", ["``` php\na\n```"]],
+        ];
+    }
+
+    public function testEditorKeepsOneSourceForMermaid(): void
+    {
+        $html = (new Converter(mermaidEnabled: true))->convertExcerpt("~~~ mermaid\nA\n~~~");
+
+        $this->assertStringContainsString('<pre class="mermaid" data-djot-src="~~~ mermaid&#10;A&#10;~~~">', $html);
+    }
+
+    #[DataProvider('editorContainerSourceProvider')]
+    public function testEditorKeepsTheAuthoredContainer(string $djot, ?string $expected = null): void
+    {
+        foreach (['', "``` =html\n<b>filtered by the profile</b>\n```\n\n"] as $above) {
+            preg_match_all('/<div[^>]* data-djot-src="([^"]*)"[^>]*>/', $this->converter->convertExcerpt($above . $djot), $matches);
+
+            $this->assertSame($expected ?? $djot, html_entity_decode($matches[1][0] ?? ''));
+            $this->assertSame(1, substr_count($matches[0][0] ?? '', 'data-djot-src='));
+        }
+    }
+
+    /**
+     * @return array<string, array{0: string, 1?: string}>
+     */
+    public static function editorContainerSourceProvider(): array
+    {
+        return [
+            'tabs' => [":::: tabs\n::: tab \"A\"\n```php app/User.php\nx\n```\n:::\n::::"],
+            'tabs with attributes' => ["{#a .b}\n:::: tabs\n::: tab\n### A\n\nx\n:::\n::::"],
+            'raw block in a tab' => [":::: tabs\n::: tab \"A\"\ny\n\n``` =html\n<b>x</b>\n```\n:::\n::::"],
+            'code group' => ["::: code-group\n\n```php a.php [A]\nx\n```\n\n:::"],
+            'code group with attributes' => ["{#a}\n::: code-group\n``` php [A]\nx\n```\n:::"],
+            'unclosed code group' => ["::: code-group\n``` php [A]\nx\n```", "::: code-group\n``` php [A]\nx\n```\n:::"],
+        ];
+    }
+
+    public function testPostsHaveNoEventHandlersOnExtensionMarkup(): void
+    {
+        $converter = new Converter(mermaidEnabled: true);
+        $attributes = '{onclick="alert(1)"}' . "\n";
+
+        foreach (
+            [
+                '[x]{kbd="" onclick="alert(1)"}',
+                $attributes . ":::: tabs\n::: tab\n## A\n\nx\n:::\n::::",
+                $attributes . "::: code-group\n``` php [a]\nx\n```\n:::",
+                $attributes . "``` mermaid\nA-->B\n```",
+            ] as $djot
+        ) {
+            $this->assertStringNotContainsString('onclick', $converter->convertArticle($djot));
+        }
+    }
+
+    public function testNoLineBreakBetweenTabInputAndLabel(): void
+    {
+        $html = $this->converter->convertArticle(":::: tabs\n{label=A}\n::: tab\nx\n:::\n{label=B}\n::: tab\ny\n:::\n::::");
+
+        $this->assertStringContainsString(' checked><label', $html);
+        $this->assertStringContainsString('</label><input', $html);
+    }
+
+    public function testQuotedTabTitleBecomesTheLabel(): void
+    {
+        $html = $this->converter->convertArticle(":::: tabs\n::: tab \"First\"\none\n:::\n::::");
+
+        $this->assertStringContainsString('class="tabs-label">First</label>', $html);
     }
 
     public function testCodeBlockFilename(): void

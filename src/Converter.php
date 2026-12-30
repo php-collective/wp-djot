@@ -23,11 +23,13 @@ use Djot\Extension\SemanticSpanExtension;
 use Djot\Extension\SmartQuotesExtension;
 use Djot\Extension\TableOfContentsExtension;
 use Djot\Extension\TabsExtension;
+use Djot\NodeType;
 use Djot\Profile;
 use Djot\Renderer\SoftBreakMode;
 use HTMLPurifier;
 use HTMLPurifier_Config;
 use WpDjot\Extension\TorchlightExtension;
+use WpDjot\Parser\LegacyBlockParser;
 
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- wpdjot_ is our plugin prefix
 
@@ -115,9 +117,9 @@ class Converter
         $this->mermaidEnabled = $mermaidEnabled;
         $this->torchlightTheme = $torchlightTheme;
         $this->torchlightDarkTheme = $torchlightDarkTheme;
-        $this->converter = new DjotConverter(safeMode: false);
+        $this->converter = new DjotConverter(safeMode: false, parser: new LegacyBlockParser());
         $this->converter->getHtmlRenderer()->setCodeBlockTabWidth(4);
-        $this->safeConverter = new DjotConverter(safeMode: true);
+        $this->safeConverter = new DjotConverter(safeMode: true, parser: new LegacyBlockParser());
         $this->safeConverter->getHtmlRenderer()->setCodeBlockTabWidth(4);
     }
 
@@ -204,6 +206,13 @@ class Converter
             // by the profile disappears entirely instead of rendering as escaped text.
             $profile?->onDisallowed(Profile::ACTION_STRIP);
 
+            // `:name:` is a symbol, also inside `14:17:11`. It renders as plain
+            // text, so stripping it would only lose what the commenter wrote.
+            $allowedInline = $profile?->getAllowedInline();
+            if ($profile !== null && $allowedInline !== null) {
+                $profile->allowInline([...$allowedInline, NodeType::SYMBOL]);
+            }
+
             // Determine soft break mode
             $softBreakMode = match ($softBreakSetting) {
                 'space' => SoftBreakMode::Space,
@@ -225,11 +234,10 @@ class Converter
             $converter = new DjotConverter(
                 safeMode: $safeMode,
                 profile: $profile,
-                blocksInterruptParagraphs: $this->markdownMode,
-                nestedListsWithoutBlankLine: $this->markdownMode,
                 softBreakMode: $softBreakMode,
                 warnings: true,
                 strict: $strict,
+                parser: new LegacyBlockParser(true, $strict, $this->markdownMode, $roundTripMode),
             );
 
             // Convert tabs to 4 spaces in code blocks for consistent display
@@ -406,10 +414,7 @@ class Converter
             $lenient = new DjotConverter(
                 safeMode: false,
                 profile: $this->profileForFallback(),
-                blocksInterruptParagraphs: $this->markdownMode,
-                nestedListsWithoutBlankLine: $this->markdownMode,
-                warnings: false,
-                strict: false,
+                parser: new LegacyBlockParser(markdownMode: $this->markdownMode),
             );
             $html = $lenient->convert($djot);
             $warnings = [
@@ -450,19 +455,19 @@ class Converter
     {
         $djot = $this->preProcess($djot, true);
         $frontmatterSource = $this->extractLeadingFrontmatterSource($djot);
-        $codeBlockSources = $this->extractFencedCodeBlockSources($djot);
-        $containerSources = $this->extractFencedDivSources($djot, 'code-group');
         $roundTripBlockSources = $this->extractRoundTripBlockSources($djot);
         $djot = $this->protectRoundTripSmartQuoteLiterals($djot);
         // Use round-trip mode for visual editor compatibility
         $converter = $this->getProfileConverter($this->postProfile, false, 'excerpt', roundTripMode: true);
         $html = $converter->convert($djot);
-        if ($codeBlockSources !== []) {
-            $html = $this->restoreRoundTripCodeSources($html, $codeBlockSources);
-        }
-        if ($containerSources !== []) {
-            $html = $this->restoreRoundTripContainerSources($html, $containerSources, 'code-group');
-        }
+        // The extensions of djot-php add a rebuilt source behind the authored one.
+        $html = preg_replace('/(<(?:div|pre)\b[^>]* data-djot-src="[^"]*"[^>]*?) data-djot-src="[^"]*"/', '$1', $html) ?? $html;
+        // Line breaks as entities, so that nothing on the way to the editor can reformat them.
+        $html = preg_replace_callback(
+            '/(?<=\sdata-djot-src=")[^"]*(?=")/',
+            static fn (array $matches): string => str_replace("\n", '&#10;', $matches[0]),
+            $html,
+        ) ?? $html;
         if ($roundTripBlockSources !== []) {
             $html = $this->addRoundTripBlockSources($html, $roundTripBlockSources);
         }
@@ -683,134 +688,6 @@ class Converter
     }
 
     /**
-     * @return list<string>
-     */
-    private function extractFencedDivSources(string $djot, string $class): array
-    {
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $djot));
-        $sources = [];
-        $current = [];
-        $fenceLength = 0;
-
-        foreach ($lines as $line) {
-            if ($current === []) {
-                if (preg_match('/^\s*(:{3,})\s+' . preg_quote($class, '/') . '\b.*$/', $line, $matches)) {
-                    $fenceLength = strlen($matches[1]);
-                    $current = [$line];
-                }
-
-                continue;
-            }
-
-            $current[] = $line;
-            if (preg_match('/^\s*:{' . $fenceLength . ',}\s*$/', $line)) {
-                $sources[] = implode("\n", $current);
-                $current = [];
-                $fenceLength = 0;
-            }
-        }
-
-        return $sources;
-    }
-
-    /**
-     * @param string $html
-     * @param list<string> $containerSources
-     * @param string $class
-     */
-    private function restoreRoundTripContainerSources(string $html, array $containerSources, string $class): string
-    {
-        $index = 0;
-
-        return preg_replace_callback(
-            '/<div\b(?=[^>]*\bclass="[^"]*\b' . preg_quote($class, '/') . '\b[^"]*")([^>]*)\sdata-djot-src="[^"]*"([^>]*)>/',
-            function (array $matches) use ($containerSources, &$index): string {
-                if (!isset($containerSources[$index])) {
-                    return $matches[0];
-                }
-
-                $source = $this->encodeRoundTripAttribute($containerSources[$index]);
-                $index++;
-
-                return '<div' . $matches[1] . ' data-djot-src="' . $source . '"' . $matches[2] . '>';
-            },
-            $html,
-        ) ?? $html;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function extractFencedCodeBlockSources(string $djot): array
-    {
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $djot));
-        $sources = [];
-        $current = [];
-        $fenceChar = null;
-        $fenceLength = 0;
-        $stripBlockquoteMarkers = false;
-
-        foreach ($lines as $line) {
-            $sourceLine = $stripBlockquoteMarkers ? $this->stripBlockquoteMarker($line) : $line;
-            if ($fenceChar === null) {
-                $candidateLine = $this->stripBlockquoteMarker($line);
-                if (preg_match('/^\s*(`{3,}|~{3,}).*$/', $candidateLine, $matches)) {
-                    $fenceChar = $matches[1][0];
-                    $fenceLength = strlen($matches[1]);
-                    $stripBlockquoteMarkers = $candidateLine !== $line;
-                    $current = [$candidateLine];
-                }
-
-                continue;
-            }
-
-            $current[] = $sourceLine;
-            if (preg_match('/^\s*' . preg_quote(str_repeat($fenceChar, $fenceLength), '/') . $fenceChar . '*\s*$/', $sourceLine)) {
-                $sources[] = implode("\n", $current);
-                $current = [];
-                $fenceChar = null;
-                $fenceLength = 0;
-                $stripBlockquoteMarkers = false;
-            }
-        }
-
-        return $sources;
-    }
-
-    private function stripBlockquoteMarker(string $line): string
-    {
-        return (string)preg_replace('/^\s*>\s?/', '', $line);
-    }
-
-    /**
-     * @param string $html
-     * @param list<string> $codeBlockSources
-     */
-    private function restoreRoundTripCodeSources(string $html, array $codeBlockSources): string
-    {
-        $index = 0;
-
-        return preg_replace_callback(
-            '/<pre\b([^>]*)\sdata-djot-src="[^"]*"([^>]*)>/',
-            static function (array $matches) use ($codeBlockSources, &$index): string {
-                if (!isset($codeBlockSources[$index])) {
-                    return $matches[0];
-                }
-
-                $source = str_replace(
-                    "\n",
-                    '&#10;',
-                    htmlspecialchars($codeBlockSources[$index], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-                );
-                $index++;
-
-                return '<pre' . $matches[1] . ' data-djot-src="' . $source . '"' . $matches[2] . '>';
-            },
-            $html,
-        ) ?? $html;
-    }
-
-    /**
      * Convert for comments using configured profile (always with safe mode).
      *
      * Comments are processed before WordPress filters (wptexturize, wpautop)
@@ -941,6 +818,9 @@ class Converter
         if ($useSafeMode && $html) {
             $html = $this->purifyHtml($html);
         }
+
+        // wpautop() turns a line break here into <br>, and the active tab is styled by `input:checked + label`.
+        $html = preg_replace('#(<input type="radio"[^>]*>)\n(<label [^>]*class="(?:tabs|code-group)-label"[^>]*>.*?</label>)\n#s', '$1$2', $html) ?? $html;
 
         // Add djot-content wrapper class for styling
         if ($html) {

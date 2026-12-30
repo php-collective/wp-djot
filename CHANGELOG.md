@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.19] - YYYY-MM-DD
+
+### Security
+
+- Event handlers and `javascript:` URLs are removed from tabs, code groups,
+  Mermaid blocks and `kbd`, `abbr` and `dfn` spans. Before, everyone allowed to
+  write posts could add a script this way. Comments were not affected.
+- Markdown that is pasted or migrated can no longer turn text into live raw HTML.
+- Require `php-collective/djot` `^0.1.39`, which contains these fixes.
+
+### Changed
+
+- Djot is parsed as djot.js does. A tab in the indentation of a list counts as
+  one column, so lists that mix tabs and spaces can nest differently. See the
+  [upgrade guide](https://github.com/php-collective/djot-php/blob/0.1.39/UPGRADE.md#upgrading-to-0139).
+- Code and div fences with more than the current syntax allows keep working:
+  the first word of ```` ```php app/User.php ```` is the language, and in
+  `::: note wide` the second word stays a class. A quoted title, as in
+  `::: tab "Overview"`, is now the label of the tab. Before, the tab was
+  called "Tab 1".
+
+### Fixed
+
+- Posts are rendered in RSS and Atom feeds. Before, subscribers got the Djot
+  source. Feeds leave out the table of contents, heading permalinks and Mermaid
+  containers. The `wpdjot_converter` filter gets the context `feed`.
+- Password-protected posts keep the WordPress password form, and the anchor
+  WordPress sets for `<!--more-->` is no longer printed as text.
+- The visual editor no longer mixes up code blocks. If a post had a raw HTML
+  block above a code block, saving in visual mode replaced the code with the
+  HTML. Tabs also keep their source as written.
+- The active tab is highlighted again when the whole post is converted.
+  WordPress put a `<br>` between the tab and its label.
+- Content beside the tabs or code blocks of a group is kept and styled.
+- Comments keep text such as `14:17:11` and `:smile:`.
+- `scripts/build.sh` works without a local `composer.lock` and stops if Rector is
+  missing.
+
 ## [1.5.18] - 2026-07-14
 
 ### Security
@@ -473,7 +511,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Comments always processed with safe mode
 - XSS protection via djot-php safe mode
 
-[Unreleased]: https://github.com/php-collective/wp-djot/compare/1.5.18...HEAD
+[Unreleased]: https://github.com/php-collective/wp-djot/compare/1.5.19...HEAD
+[1.5.19]: https://github.com/php-collective/wp-djot/compare/1.5.18...1.5.19
 [1.5.18]: https://github.com/php-collective/wp-djot/compare/1.5.17...1.5.18
 [1.5.8]: https://github.com/php-collective/wp-djot/compare/1.5.7...1.5.8
 [1.5.7]: https://github.com/php-collective/wp-djot/compare/1.5.6...1.5.7

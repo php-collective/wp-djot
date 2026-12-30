@@ -19,7 +19,7 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-if [ ! -x "$PLUGIN_DIR/vendor/bin/rector" ]; then
+if [ ! -f "$PLUGIN_DIR/vendor/bin/rector" ]; then
     echo "Error: vendor/bin/rector is missing, run 'composer install' first. WordPress.org rejects the undowngraded syntax."
     rm -rf "$TMP_DIR"
     exit 1
@@ -66,7 +66,7 @@ rm -rf "$TMP_DIR/tests" "$TMP_DIR/docs" "$TMP_DIR/scripts" "$TMP_DIR/stubs" "$TM
 rm -f "$TMP_DIR/rector-bootstrap.php"
 rm -f "$TMP_DIR/.gitattributes" "$TMP_DIR/.gitignore" "$TMP_DIR/.editorconfig" "$TMP_DIR/.distignore" \
     "$TMP_DIR/phpcs.xml" "$TMP_DIR/phpstan.neon" "$TMP_DIR/phpunit.xml.dist" \
-    "$TMP_DIR/composer.lock" "$TMP_DIR/rector.php" "$TMP_DIR/package.json" "$TMP_DIR/package-lock.json" "$TMP_DIR/renovate.json" \
+    "$TMP_DIR/composer.lock" "$TMP_DIR/rector.php" "$TMP_DIR/package.json" "$TMP_DIR/package-lock.json" "$TMP_DIR/vitest.config.js" "$TMP_DIR/renovate.json" \
     "$TMP_DIR/CHANGELOG.md" "$TMP_DIR/CONTRIBUTING.md" "$TMP_DIR/README.md"
 
 # Clean vendor non-permitted files

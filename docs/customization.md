@@ -10,7 +10,7 @@ Modify the converter instance before conversion. This is the main hook for addin
 
 ```php
 add_filter('wpdjot_converter', function(Djot\DjotConverter $converter, string $context): Djot\DjotConverter {
-    // $context is 'article' or 'comment'
+    // $context is 'article', 'feed', 'comment' or 'excerpt'
     // Add your customizations here
     return $converter;
 }, 10, 2);

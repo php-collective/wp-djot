@@ -203,9 +203,13 @@ class Plugin
      */
     public function filterContent(string $content): string
     {
-        if (!$this->shouldFilterContent()) {
+        // A protected post arrives as WordPress's password form, not as Djot.
+        if (!$this->shouldFilterContent() || post_password_required()) {
             return $content;
         }
+
+        // WordPress puts this anchor in place of <!--more-->. Djot would print it as text.
+        $content = (string)preg_replace('#<span id="more-\d+"></span>#', '', $content);
 
         // Skip if content contains rendered Djot blocks (already processed by Gutenberg)
         if (str_contains($content, 'wpdjot-block-rendered')) {
@@ -375,14 +379,15 @@ class Plugin
      */
     private function shouldFilterContent(): bool
     {
-        // Skip admin, feeds, and REST API
-        if (is_admin() || is_feed() || (defined('REST_REQUEST') && REST_REQUEST)) {
+        // Feeds are rendered: unrendered source would reach wptexturize, which curls the code fences.
+        if (is_admin() || (defined('REST_REQUEST') && REST_REQUEST)) {
             return false;
         }
 
         // Skip archive pages (home, category, tag, search, author, date archives)
-        // These show excerpts/teasers where Djot processing would break the "Read more" link
-        if (!is_singular()) {
+        // These show excerpts/teasers where Djot processing would break the "Read more" link.
+        // A feed carries the whole post.
+        if (!is_singular() && !is_feed()) {
             return false;
         }
 

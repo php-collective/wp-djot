@@ -131,6 +131,52 @@ $wpdjot_check('mermaid enqueued on singular post using it', $wpdjot_mermaid_enqu
 $wpdjot_check('mermaid skipped on singular post without it', !$wpdjot_mermaid_enqueued(['p' => $wpdjot_plain_post]));
 $wpdjot_check('mermaid skipped on archive views', !$wpdjot_mermaid_enqueued([]));
 
+// A feed carries rendered HTML, for full-content Djot posts and for the shortcode.
+$wpdjot_feed_post = wp_insert_post([
+    'post_title' => 'Feed integration check',
+    'post_status' => 'publish',
+    'post_content' => "# Feed heading\n\n``` php\n\$a = 1;\n```\n\n<!--more-->\n\nRest of the post.",
+]);
+$wpdjot_prev_query = $GLOBALS['wp_query'];
+$wpdjot_with_feed = array_merge(is_array($wpdjot_prev_options) ? $wpdjot_prev_options : [], [
+    'enable_posts' => true,
+    'process_full_content' => true,
+    'permalinks_enabled' => true,
+]);
+update_option('wpdjot_settings', $wpdjot_with_feed);
+remove_all_filters('the_content', 5);
+$wpdjot_feed_plugin = new \WpDjot\Plugin();
+$wpdjot_feed_plugin->init();
+$wpdjot_feed_content = static function (int $postId): string {
+    $GLOBALS['wp_query'] = new WP_Query(['p' => $postId, 'feed' => 'rss2']);
+    $GLOBALS['wp_query']->is_feed = true;
+    $GLOBALS['wp_query']->the_post();
+
+    return get_the_content_feed('rss2');
+};
+$wpdjot_feed_html = $wpdjot_feed_content($wpdjot_feed_post);
+$wpdjot_check(
+    'feed renders Djot without permalinks',
+    str_contains($wpdjot_feed_html, '<h1') && str_contains($wpdjot_feed_html, '<pre')
+        && !str_contains($wpdjot_feed_html, 'wpdjot-permalink') && !str_contains($wpdjot_feed_html, '```'),
+    $wpdjot_snippet($wpdjot_feed_html),
+);
+$wpdjot_check(
+    'feed drops the read-more anchor',
+    str_contains($wpdjot_feed_html, 'Rest') && !str_contains($wpdjot_feed_html, 'more-' . $wpdjot_feed_post),
+    $wpdjot_snippet(substr($wpdjot_feed_html, -200)),
+);
+wp_update_post(['ID' => $wpdjot_feed_post, 'post_password' => 'x']);
+$wpdjot_protected_html = $wpdjot_feed_content($wpdjot_feed_post);
+$wpdjot_check(
+    'feed keeps the placeholder of a protected post',
+    str_contains($wpdjot_protected_html, 'post-password-form') && !str_contains($wpdjot_protected_html, '&lt;') && !str_contains($wpdjot_protected_html, 'Feed heading'),
+    $wpdjot_snippet($wpdjot_protected_html),
+);
+$GLOBALS['wp_query'] = $wpdjot_prev_query;
+wp_reset_postdata();
+wp_delete_post($wpdjot_feed_post, true);
+
 // Diagrams do not render in comments (the comment profile gates the
 // extension), so comment content deliberately does not factor into the
 // sniff.

@@ -165,7 +165,7 @@ class Converter
      *
      * @param string $profileName
      * @param bool $safeMode
-     * @param string $context Context name for filters: 'article', 'comment', or 'excerpt'
+     * @param string $context Context name for filters: 'article', 'feed', 'comment', or 'excerpt'
      * @param bool $roundTripMode Enable round-trip mode for visual editor (adds data-djot-* attributes)
      */
     private function getProfileConverter(string $profileName, bool $safeMode, string $context = 'article', bool $roundTripMode = false): DjotConverter
@@ -181,9 +181,10 @@ class Converter
         $smartQuotesLocale = $this->smartQuotesLocale === 'auto' ? $this->getWpLocale() : $this->smartQuotesLocale;
         $smartQuotesKey = (!$roundTripMode && $smartQuotesLocale !== 'en') ? '_sq_' . $smartQuotesLocale : '';
         $headingShiftKey = $this->headingShift > 0 ? '_hs' . $this->headingShift : '';
-        $mermaidKey = $this->mermaidEnabled && $context !== 'comment' ? '_mermaid' : '';
+        $mermaidKey = $this->mermaidEnabled && $context !== 'comment' && $context !== 'feed' ? '_mermaid' : '';
         $roundTripKey = $roundTripMode ? '_rt' : '';
-        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey;
+        $feedKey = $context === 'feed' ? '_feed' : '';
+        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey;
 
         if (!isset($this->profileConverters[$key])) {
             // 'none' means no profile restrictions at all
@@ -220,7 +221,7 @@ class Converter
             //            and falls back so a broken post still renders for visitors.
             //            Only enabled for the article path so a single broken comment or
             //            excerpt can't throw a whole page.
-            $strict = ($context === 'article');
+            $strict = in_array($context, ['article', 'feed'], true);
             $converter = new DjotConverter(
                 safeMode: $safeMode,
                 profile: $profile,
@@ -298,7 +299,7 @@ class Converter
             // execute a client-side renderer over the block's text, which is
             // not a surface untrusted commenters should reach - a mermaid
             // fence in a comment stays an ordinary code block.
-            if ($this->mermaidEnabled && $context !== 'comment') {
+            if ($this->mermaidEnabled && $context !== 'comment' && $context !== 'feed') {
                 $converter->addExtension(new MermaidExtension());
             }
 
@@ -390,8 +391,11 @@ class Converter
      */
     public function convertArticle(string $djot): string
     {
+        // Feed readers have neither the page's anchors nor its CSS and scripts,
+        // so the feed context leaves out the TOC, permalinks and Mermaid containers.
+        $context = is_feed() ? 'feed' : 'article';
         $djot = $this->preProcess($djot, true);
-        $converter = $this->getProfileConverter($this->postProfile, false, 'article');
+        $converter = $this->getProfileConverter($this->postProfile, false, $context);
 
         try {
             $html = $converter->convert($djot);
@@ -842,7 +846,7 @@ class Converter
             error_log(sprintf('[wpdjot] post=%d %s', $postId, (string)$warning));
         }
 
-        if (!function_exists('is_user_logged_in') || !is_user_logged_in()) {
+        if (is_feed() || !function_exists('is_user_logged_in') || !is_user_logged_in()) {
             return $html;
         }
         if (!function_exists('current_user_can') || !current_user_can('edit_posts')) {

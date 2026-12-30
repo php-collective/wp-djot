@@ -41,8 +41,13 @@ php "$(command -v composer)" install --working-dir="$TMP_DIR" --no-dev --optimiz
 echo "Downgrading PHP 8.2 syntax in vendor..."
 cp "$PLUGIN_DIR/rector.php" "$PLUGIN_DIR/rector-bootstrap.php" "$TMP_DIR/"
 cd "$TMP_DIR"
-php -d auto_prepend_file=rector-bootstrap.php "$PLUGIN_DIR/vendor/bin/rector" process --no-diffs 2>/dev/null || true
-rm -f "$TMP_DIR/rector.php" "$TMP_DIR/rector-bootstrap.php"
+php -d auto_prepend_file=rector-bootstrap.php "$PLUGIN_DIR/vendor/bin/rector" process --no-diffs > "$TMP_DIR/rector.log" 2>&1 || {
+    cat "$TMP_DIR/rector.log"
+    echo "Error: Rector failed, no zip was built."
+    rm -rf "$TMP_DIR"
+    exit 1
+}
+rm -f "$TMP_DIR/rector.php" "$TMP_DIR/rector-bootstrap.php" "$TMP_DIR/rector.log"
 cd "$PLUGIN_DIR"
 
 rm -f "$TMP_DIR/composer.json" "$TMP_DIR/composer.lock"

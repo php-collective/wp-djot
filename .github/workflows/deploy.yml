@@ -69,7 +69,7 @@ jobs:
           # Rector is already installed (in require-dev)
           # Run rector with bootstrap to define ABSPATH (prevents exit in WP plugin files)
           # Paths are configured in rector.php - only targets packages needing downgrade
-          php -d auto_prepend_file=rector-bootstrap.php vendor/bin/rector process --no-diffs || true
+          php -d auto_prepend_file=rector-bootstrap.php vendor/bin/rector process --no-diffs
 
           # Manually fix trait constants (PHP 8.2 feature not handled by Rector)
           # Move constants from trait to a separate class

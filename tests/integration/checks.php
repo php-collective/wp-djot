@@ -170,7 +170,7 @@ wp_update_post(['ID' => $wpdjot_feed_post, 'post_password' => 'x']);
 $wpdjot_protected_html = $wpdjot_feed_content($wpdjot_feed_post);
 $wpdjot_check(
     'feed keeps the placeholder of a protected post',
-    !str_contains($wpdjot_protected_html, '&lt;') && !str_contains($wpdjot_protected_html, 'Feed heading'),
+    str_contains($wpdjot_protected_html, 'post-password-form') && !str_contains($wpdjot_protected_html, '&lt;') && !str_contains($wpdjot_protected_html, 'Feed heading'),
     $wpdjot_snippet($wpdjot_protected_html),
 );
 $GLOBALS['wp_query'] = $wpdjot_prev_query;

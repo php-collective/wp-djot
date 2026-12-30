@@ -114,9 +114,12 @@ class LegacyBlockParser extends BlockParser
     protected function tryParseRawBlock(Node $parent, array $lines, int $start): ?int
     {
         $count = parent::tryParseRawBlock($parent, $lines, $start);
-        $opener = $count === null || !$this->keepSource ? null : $this->fencedBlockParser->parseRawBlockOpener($lines[$start]);
-        $children = $parent->getChildren();
-        $block = end($children);
+        if ($count === null || !$this->keepSource) {
+            return $count;
+        }
+
+        $opener = $this->fencedBlockParser->parseRawBlockOpener($lines[$start]);
+        $block = $this->lastChild($parent);
         if (
             $opener !== null && $block instanceof RawBlock
             && ($count === 1 || !$this->fencedBlockParser->isCodeFenceCloser($lines[$start + $count - 1], '`', $opener['length']))
@@ -139,8 +142,7 @@ class LegacyBlockParser extends BlockParser
             return $count;
         }
 
-        $children = $parent->getChildren();
-        $block = end($children);
+        $block = $this->lastChild($parent);
         $opener = $this->fencedBlockParser->parseCodeFenceOpener($lines[$start]);
         if ($opener === null || !$block instanceof CodeBlock) {
             return $count;
@@ -177,8 +179,7 @@ class LegacyBlockParser extends BlockParser
             return $count;
         }
 
-        $children = $parent->getChildren();
-        $div = end($children);
+        $div = $this->lastChild($parent);
         if (!$div instanceof Div) {
             return $count;
         }
@@ -216,18 +217,44 @@ class LegacyBlockParser extends BlockParser
             if (!$isDiv || strlen($fence) < $shortest) {
                 array_unshift($fences, $fence);
             }
-            $children = $node->getChildren();
-            if (!$isDiv || $children === []) {
+            $last = $this->lastChild($node);
+            if (!$isDiv || $last === null) {
                 break;
             }
             $shortest = min($shortest, strlen($fence));
-            $node = end($children);
+            $node = $last;
         }
 
         $closed = $source . "\n" . implode("\n", $fences);
-        $probe = (new self(markdownMode: $this->markdownMode))->parse($closed . "\n\nx")->getChildren();
+        if ($this->isOneBlock($closed)) {
+            return $closed;
+        }
 
-        return ($probe[1] ?? null) instanceof Paragraph ? $closed : null;
+        // On the last line an opener such as `~~~ php [file]` is text, and it opens a block once a line follows.
+        $opener = $this->fencedBlockParser->parseCodeFenceOpener(substr($source, (int)strrpos("\n" . $source, "\n")));
+        if ($opener === null || $opener['info'] === '') {
+            return null;
+        }
+        $closed = $source . "\n" . implode("\n", [$opener['indent'] . $opener['fence'], ...$fences]);
+
+        return $this->isOneBlock($closed) ? $closed : null;
+    }
+
+    private function isOneBlock(string $source): bool
+    {
+        $children = (new self(markdownMode: $this->markdownMode))->parse($source . "\n\nx")->getChildren();
+
+        return ($children[1] ?? null) instanceof Paragraph;
+    }
+
+    /**
+     * Not with end(), which copies the list for every block.
+     */
+    private function lastChild(Node $node): ?Node
+    {
+        $children = $node->getChildren();
+
+        return $children === [] ? null : $children[array_key_last($children)];
     }
 
     /**
@@ -247,10 +274,9 @@ class LegacyBlockParser extends BlockParser
             $definitions = array_values($this->definitionsOutside($child, ...$this->groupLines[$child]));
             $parts = [$source, ...$definitions];
             if (isset($this->missingFences[$child])) {
-                $source = rtrim($source, "\n");
                 $closed = $this->closeGroup($child, $source);
                 // A group that stays open would swallow what follows.
-                $parts = $closed === null ? [...$definitions, $source] : [$closed, ...$definitions];
+                $parts = $closed === null ? [...$definitions, rtrim($source, "\n")] : [$closed, ...$definitions];
             }
             $child->setAttribute('data-djot-src', implode("\n\n", $parts));
         }

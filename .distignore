@@ -29,6 +29,7 @@
 /node_modules
 /package.json
 /package-lock.json
+/vitest.config.js
 /renovate.json
 /.editorconfig
 

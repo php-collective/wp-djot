@@ -19,25 +19,40 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
+if [ ! -f "$PLUGIN_DIR/vendor/bin/rector" ]; then
+    echo "Error: vendor/bin/rector is missing, run 'composer install' first. WordPress.org rejects the undowngraded syntax."
+    rm -rf "$TMP_DIR"
+    exit 1
+fi
+
 ZIP_NAME="wp-djot-${VERSION}.zip"
 echo "Building wp-djot $VERSION..."
 
 # Install production-only dependencies
 echo "Installing production dependencies..."
-cp "$PLUGIN_DIR/composer.json" "$PLUGIN_DIR/composer.lock" "$TMP_DIR/"
+# composer.lock is not tracked. Reuse a local one, else resolve like the deploy workflow does.
+cp "$PLUGIN_DIR/composer.json" "$TMP_DIR/"
+if [ -f "$PLUGIN_DIR/composer.lock" ]; then
+    cp "$PLUGIN_DIR/composer.lock" "$TMP_DIR/"
+fi
+# With the same lock file both autoloaders would get the same class name, and Rector loads both.
+php "$(command -v composer)" config --working-dir="$TMP_DIR" autoloader-suffix WpDjotBuild
 php "$(command -v composer)" install --working-dir="$TMP_DIR" --no-dev --optimize-autoloader --no-interaction --no-scripts --quiet
-# Composer hooks do not run with --working-dir installs from CI; apply the phiki patch explicitly.
-php "$PLUGIN_DIR/scripts/patch-phiki-offsets.php" "$TMP_DIR/vendor"
 
 # Downgrade PHP 8.2 syntax to PHP 8.1 for WordPress.org compatibility
 echo "Downgrading PHP 8.2 syntax in vendor..."
 cp "$PLUGIN_DIR/rector.php" "$PLUGIN_DIR/rector-bootstrap.php" "$TMP_DIR/"
 cd "$TMP_DIR"
-php -d auto_prepend_file=rector-bootstrap.php "$PLUGIN_DIR/vendor/bin/rector" process --no-diffs 2>/dev/null || true
-rm -f "$TMP_DIR/rector.php" "$TMP_DIR/rector-bootstrap.php"
+php -d auto_prepend_file=rector-bootstrap.php "$PLUGIN_DIR/vendor/bin/rector" process --no-diffs > "$TMP_DIR/rector.log" 2>&1 || {
+    cat "$TMP_DIR/rector.log"
+    echo "Error: Rector failed, no zip was built."
+    rm -rf "$TMP_DIR"
+    exit 1
+}
+rm -f "$TMP_DIR/rector.php" "$TMP_DIR/rector-bootstrap.php" "$TMP_DIR/rector.log"
 cd "$PLUGIN_DIR"
 
-rm "$TMP_DIR/composer.json" "$TMP_DIR/composer.lock"
+rm -f "$TMP_DIR/composer.json" "$TMP_DIR/composer.lock"
 
 # Copy plugin files: TRACKED files only (git archive), so local-only content
 # (a wordpress/ test install, nested checkouts, node_modules, downloaded
@@ -58,7 +73,7 @@ rm -rf "$TMP_DIR/tests" "$TMP_DIR/docs" "$TMP_DIR/scripts" "$TMP_DIR/stubs" "$TM
 rm -f "$TMP_DIR/rector-bootstrap.php"
 rm -f "$TMP_DIR/.gitattributes" "$TMP_DIR/.gitignore" "$TMP_DIR/.editorconfig" "$TMP_DIR/.distignore" \
     "$TMP_DIR/phpcs.xml" "$TMP_DIR/phpstan.neon" "$TMP_DIR/phpunit.xml.dist" \
-    "$TMP_DIR/composer.lock" "$TMP_DIR/rector.php" "$TMP_DIR/package.json" "$TMP_DIR/package-lock.json" "$TMP_DIR/renovate.json" \
+    "$TMP_DIR/composer.lock" "$TMP_DIR/rector.php" "$TMP_DIR/package.json" "$TMP_DIR/package-lock.json" "$TMP_DIR/vitest.config.js" "$TMP_DIR/renovate.json" \
     "$TMP_DIR/CHANGELOG.md" "$TMP_DIR/CONTRIBUTING.md" "$TMP_DIR/README.md"
 
 # Clean vendor non-permitted files

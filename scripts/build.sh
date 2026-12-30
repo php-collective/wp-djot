@@ -24,8 +24,13 @@ echo "Building wp-djot $VERSION..."
 
 # Install production-only dependencies
 echo "Installing production dependencies..."
-cp "$PLUGIN_DIR/composer.json" "$PLUGIN_DIR/composer.lock" "$TMP_DIR/"
+# composer.lock is not tracked. Reuse a local one, else resolve like the deploy workflow does.
+cp "$PLUGIN_DIR/composer.json" "$TMP_DIR/"
+if [ -f "$PLUGIN_DIR/composer.lock" ]; then
+    cp "$PLUGIN_DIR/composer.lock" "$TMP_DIR/"
+fi
 php "$(command -v composer)" install --working-dir="$TMP_DIR" --no-dev --optimize-autoloader --no-interaction --no-scripts --quiet
+
 # Downgrade PHP 8.2 syntax to PHP 8.1 for WordPress.org compatibility
 echo "Downgrading PHP 8.2 syntax in vendor..."
 cp "$PLUGIN_DIR/rector.php" "$PLUGIN_DIR/rector-bootstrap.php" "$TMP_DIR/"
@@ -34,7 +39,7 @@ php -d auto_prepend_file=rector-bootstrap.php "$PLUGIN_DIR/vendor/bin/rector" pr
 rm -f "$TMP_DIR/rector.php" "$TMP_DIR/rector-bootstrap.php"
 cd "$PLUGIN_DIR"
 
-rm "$TMP_DIR/composer.json" "$TMP_DIR/composer.lock"
+rm -f "$TMP_DIR/composer.json" "$TMP_DIR/composer.lock"
 
 # Copy plugin files: TRACKED files only (git archive), so local-only content
 # (a wordpress/ test install, nested checkouts, node_modules, downloaded

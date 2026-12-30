@@ -35,6 +35,8 @@ cp "$PLUGIN_DIR/composer.json" "$TMP_DIR/"
 if [ -f "$PLUGIN_DIR/composer.lock" ]; then
     cp "$PLUGIN_DIR/composer.lock" "$TMP_DIR/"
 fi
+# With the same lock file both autoloaders would get the same class name, and Rector loads both.
+php "$(command -v composer)" config --working-dir="$TMP_DIR" autoloader-suffix WpDjotBuild
 php "$(command -v composer)" install --working-dir="$TMP_DIR" --no-dev --optimize-autoloader --no-interaction --no-scripts --quiet
 
 # Downgrade PHP 8.2 syntax to PHP 8.1 for WordPress.org compatibility

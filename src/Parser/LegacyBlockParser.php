@@ -7,6 +7,7 @@ namespace WpDjot\Parser;
 use Djot\Node\Block\CodeBlock;
 use Djot\Node\Block\Div;
 use Djot\Node\Block\Paragraph;
+use Djot\Node\Block\RawBlock;
 use Djot\Node\Document;
 use Djot\Node\Inline\Abbreviation;
 use Djot\Node\Inline\Image;
@@ -30,14 +31,29 @@ if (!defined('ABSPATH')) {
 class LegacyBlockParser extends BlockParser
 {
     /**
-     * @var \WeakMap<\Djot\Node\Block\Div, string> The missing closing fence by group.
+     * @var \WeakMap<\Djot\Node\Node, string> The missing closing fence of divs, code and raw blocks.
      */
-    private WeakMap $unclosedGroups;
+    private WeakMap $missingFences;
+
+    /**
+     * @var \WeakMap<\Djot\Node\Node, array{int, int}> First and last source line of the groups.
+     */
+    private WeakMap $groupLines;
+
+    /**
+     * @var \WeakMap<\Djot\Node\Node, string> The label of the definition that a link or image uses.
+     */
+    private WeakMap $labels;
+
+    /**
+     * @var array<string, int>
+     */
+    private array $abbreviationLines = [];
 
     public function __construct(
         bool $collectWarnings = false,
         bool $strictMode = false,
-        bool $markdownMode = false,
+        private readonly bool $markdownMode = false,
         private readonly bool $keepSource = false,
     ) {
         parent::__construct(
@@ -46,7 +62,9 @@ class LegacyBlockParser extends BlockParser
             blocksInterruptParagraphs: $markdownMode,
             nestedListsWithoutBlankLine: $markdownMode,
         );
-        $this->unclosedGroups = new WeakMap();
+        $this->missingFences = new WeakMap();
+        $this->groupLines = new WeakMap();
+        $this->labels = new WeakMap();
         $this->fencedBlockParser = new LegacyFencedBlockParser();
     }
 
@@ -58,6 +76,55 @@ class LegacyBlockParser extends BlockParser
         }
 
         return $document;
+    }
+
+    public function deferReference(Link $node, string $label, int $line, int $column): void
+    {
+        parent::deferReference($node, $label, $line, $column);
+        $this->labels[$node] = $label;
+    }
+
+    public function transferDeferredReference(Link $link, Image $image): void
+    {
+        parent::transferDeferredReference($link, $image);
+        if (isset($this->labels[$link])) {
+            $this->labels[$image] = $this->labels[$link];
+        }
+    }
+
+    /**
+     * @param array<string> $lines
+     */
+    protected function extractAbbreviations(array $lines): void
+    {
+        parent::extractAbbreviations($lines);
+        $this->abbreviationLines = [];
+        foreach ($lines as $number => $line) {
+            if (preg_match('/^\*\[([^\]]+)\]:(?=[ \t]|$)/', $line, $matches)) {
+                $this->abbreviationLines[$matches[1]] = $number;
+            }
+        }
+    }
+
+    /**
+     * @param \Djot\Node\Node $parent
+     * @param array<string> $lines
+     * @param int $start
+     */
+    protected function tryParseRawBlock(Node $parent, array $lines, int $start): ?int
+    {
+        $count = parent::tryParseRawBlock($parent, $lines, $start);
+        $opener = $count === null || !$this->keepSource ? null : $this->fencedBlockParser->parseRawBlockOpener($lines[$start]);
+        $children = $parent->getChildren();
+        $block = end($children);
+        if (
+            $opener !== null && $block instanceof RawBlock
+            && ($count === 1 || !$this->fencedBlockParser->isCodeFenceCloser($lines[$start + $count - 1], '`', $opener['length']))
+        ) {
+            $this->missingFences[$block] = $opener['indent'] . str_repeat('`', $opener['length']);
+        }
+
+        return $count;
     }
 
     /**
@@ -83,6 +150,9 @@ class LegacyBlockParser extends BlockParser
         $last = end($body);
         $closed = $last !== false && $this->fencedBlockParser->isCodeFenceCloser($last, $opener['char'], $opener['length']);
         $closer = $closed ? trim((string)array_pop($body)) : $opener['fence'];
+        if (!$closed) {
+            $this->missingFences[$block] = $opener['indent'] . $opener['fence'];
+        }
         $indent = strlen($opener['indent']);
         $body = array_map(fn (string $line): string => $this->fencedBlockParser->removeIndent($line, $indent), $body);
         // Tabs and definition lists can shift the lines, then only the parsed content is right.
@@ -109,12 +179,17 @@ class LegacyBlockParser extends BlockParser
 
         $children = $parent->getChildren();
         $div = end($children);
-        if ($div instanceof Div && $this->isGroup($div)) {
+        if (!$div instanceof Div) {
+            return $count;
+        }
+
+        if ($div->getSource() === null) {
+            $this->missingFences[$div] = $this->fencedBlockParser->parseDivFenceOpener($lines[$start])['fence'] ?? ':::';
+        }
+        if ($this->isGroup($div)) {
             $div->setAttribute('data-djot-src', implode("\n", [...$attributeLines, ...array_slice($lines, $start, $count)]));
-            if ($div->getSource() === null) {
-                // It ends with the block around it, not with a fence.
-                $this->unclosedGroups[$div] = $this->fencedBlockParser->parseDivFenceOpener($lines[$start])['fence'] ?? ':::';
-            }
+            $last = $start + $count - 1;
+            $this->groupLines[$div] = $lineMap === null ? [$start, $last] : [$lineMap[$start] ?? -1, $lineMap[$last] ?? -1];
         }
 
         return $count;
@@ -126,32 +201,33 @@ class LegacyBlockParser extends BlockParser
     }
 
     /**
-     * Add the closing fence, and before it the one of a code block that is still open.
+     * Add the closing fences of the group and of the blocks at its end that are still open. Null if that is not enough, as
+     * after an open comment.
      */
-    private function closeGroup(string $source, string $closer): string
+    private function closeGroup(Node $group, string $source): ?string
     {
-        $closed = $source . "\n" . $closer;
-        if ($this->isOneBlock($closed)) {
-            return $closed;
-        }
-
-        $code = null;
-        foreach (explode("\n", $source) as $line) {
-            if ($code === null) {
-                $code = $this->fencedBlockParser->parseCodeFenceOpener($line);
-            } elseif ($this->fencedBlockParser->isCodeFenceCloser($line, $code['char'], $code['length'])) {
-                $code = null;
+        $fences = [];
+        $shortest = PHP_INT_MAX;
+        $node = $group;
+        while (isset($this->missingFences[$node])) {
+            $fence = $this->missingFences[$node];
+            $isDiv = $node instanceof Div;
+            // A fence that is not shorter would close the div around it.
+            if (!$isDiv || strlen($fence) < $shortest) {
+                array_unshift($fences, $fence);
             }
+            $children = $node->getChildren();
+            if (!$isDiv || $children === []) {
+                break;
+            }
+            $shortest = min($shortest, strlen($fence));
+            $node = end($children);
         }
 
-        return $code === null ? $closed : $source . "\n" . $code['indent'] . $code['fence'] . "\n" . $closer;
-    }
+        $closed = $source . "\n" . implode("\n", $fences);
+        $probe = (new self(markdownMode: $this->markdownMode))->parse($closed . "\n\nx")->getChildren();
 
-    private function isOneBlock(string $source): bool
-    {
-        $children = (new self())->parse($source . "\n\nx")->getChildren();
-
-        return ($children[1] ?? null) instanceof Paragraph;
+        return ($probe[1] ?? null) instanceof Paragraph ? $closed : null;
     }
 
     /**
@@ -160,51 +236,53 @@ class LegacyBlockParser extends BlockParser
      */
     private function completeGroups(Node $node): void
     {
-        foreach ($node->getChildren() as $child) {
-            if (!$this->isGroup($child)) {
+        foreach ($node->getNestedNodes() as $child) {
+            if (!isset($this->groupLines[$child])) {
                 $this->completeGroups($child);
 
                 continue;
             }
 
             $source = (string)$child->getAttribute('data-djot-src');
-            if ($child instanceof Div && isset($this->unclosedGroups[$child])) {
-                $source = $this->closeGroup($source, $this->unclosedGroups[$child]);
+            $definitions = array_values($this->definitionsOutside($child, ...$this->groupLines[$child]));
+            $parts = [$source, ...$definitions];
+            if (isset($this->missingFences[$child])) {
+                $source = rtrim($source, "\n");
+                $closed = $this->closeGroup($child, $source);
+                // A group that stays open would swallow what follows.
+                $parts = $closed === null ? [...$definitions, $source] : [$closed, ...$definitions];
             }
-            $definitions = array_filter(
-                $this->definitionsUsedIn($child),
-                static fn (string $start): bool => !preg_match('/^[ \t>]*' . preg_quote($start, '/') . '/m', $source),
-                ARRAY_FILTER_USE_KEY,
-            );
-            $child->setAttribute('data-djot-src', implode("\n\n", [$source, ...array_values($definitions)]));
+            $child->setAttribute('data-djot-src', implode("\n\n", $parts));
         }
     }
 
     /**
-     * @return array<string, string> The definitions by their start, as in `[label]:`.
+     * @return array<string, string>
      */
-    private function definitionsUsedIn(Node $node): array
+    private function definitionsOutside(Node $node, int $first, int $last): array
     {
         $definitions = [];
-        $label = $node instanceof Link || $node instanceof Image ? $node->getReferenceLabel() : null;
-        $reference = $label === null ? null : $this->references[$label] ?? null;
+        $label = $this->labels[$node] ?? '';
+        $reference = $this->references[$label] ?? null;
         // A heading has the line -1 and stays in the document.
-        if ($reference !== null && $reference->line >= 0) {
-            $attributes = '';
+        if ($reference !== null && $reference->line >= 0 && ($reference->line < $first || $reference->line > $last)) {
+            $attributes = [];
             foreach ($reference->attributes as $name => $value) {
-                $attributes .= ($attributes === '' ? '' : ' ') . $name . '="' . addcslashes($value, '"\\') . '"';
+                $attributes[] = $name . '="' . addcslashes($value, '"\\') . '"';
             }
-            $definitions["[{$label}]:"] = ($attributes === '' ? '' : "{{$attributes}}\n") . "[{$label}]: {$reference->url}";
+            $definitions["[{$label}]"] = ($attributes === [] ? '' : '{' . implode(' ', $attributes) . "}\n")
+                . "[{$label}]: {$reference->url}";
         }
         if ($node instanceof Abbreviation) {
             $text = $node->getChildren()[0] ?? null;
             $short = $text instanceof Text ? $text->getContent() : '';
-            if (isset($this->abbreviations[$short])) {
-                $definitions["*[{$short}]:"] = "*[{$short}]: {$this->abbreviations[$short]}";
+            $line = $this->abbreviationLines[$short] ?? null;
+            if ($line !== null && ($line < $first || $line > $last)) {
+                $definitions["*[{$short}]"] = "*[{$short}]: {$this->abbreviations[$short]}";
             }
         }
-        foreach ($node->getChildren() as $child) {
-            $definitions += $this->definitionsUsedIn($child);
+        foreach ($node->getNestedNodes() as $child) {
+            $definitions += $this->definitionsOutside($child, $first, $last);
         }
 
         return $definitions;

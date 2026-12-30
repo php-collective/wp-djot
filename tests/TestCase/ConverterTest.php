@@ -10,6 +10,7 @@ use Djot\Node\Inline\Text;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WpDjot\Converter;
+use WpDjot\Parser\LegacyBlockParser;
 
 class ConverterTest extends TestCase
 {
@@ -737,18 +738,28 @@ class ConverterTest extends TestCase
     }
 
     #[DataProvider('completedContainerSourceProvider')]
-    public function testEditorCompletesTheContainerSource(string $djot, string $expected): void
+    public function testEditorCompletesTheContainerSource(string $djot, string $expected, bool $markdownMode = false): void
     {
+        $converter = new Converter(markdownMode: $markdownMode);
         // The second round must not add anything.
         foreach ([$djot, $expected] as $source) {
-            preg_match('/<div[^>]* data-djot-src="([^"]*)"/', $this->converter->convertExcerpt($source), $matches);
+            preg_match('/<div[^>]* data-djot-src="([^"]*)"/', $converter->convertExcerpt($source), $matches);
 
             $this->assertSame($expected, rtrim(html_entity_decode($matches[1] ?? '')));
         }
     }
 
+    #[DataProvider('completedContainerSourceProvider')]
+    public function testCompletedContainerSourceHasNoWarnings(string $djot, string $expected, bool $markdownMode = false): void
+    {
+        $parser = new LegacyBlockParser(collectWarnings: true, markdownMode: $markdownMode);
+        $parser->parse(str_contains($djot, '# Intro') ? "# Intro\n\n" . $expected : $expected);
+
+        $this->assertSame([], array_map(static fn (object $warning): string => $warning->getMessage(), $parser->getWarnings()));
+    }
+
     /**
-     * @return array<string, array{string, string}>
+     * @return array<string, array{0: string, 1: string, 2?: bool}>
      */
     public static function completedContainerSourceProvider(): array
     {
@@ -756,7 +767,26 @@ class ConverterTest extends TestCase
             'unclosed code group' => ["::: code-group\n``` php [A]\nx\n```", "::: code-group\n``` php [A]\nx\n```\n:::"],
             'unclosed code in it' => ["::: code-group\n``` php [A]\nx", "::: code-group\n``` php [A]\nx\n```\n:::"],
             'unclosed tilde fence with backticks' => ["::: code-group\n~~~ js [`a`]\nx", "::: code-group\n~~~ js [`a`]\nx\n~~~\n:::"],
-            'unclosed code in a list' => [":::: tabs\n::: tab\n- ``` php\n  x", ":::: tabs\n::: tab\n- ``` php\n  x\n::::"],
+            'unclosed code after a list' => ["::: code-group\n- ``` js\n  a\n  ```\n~~~ php\nx", "::: code-group\n- ``` js\n  a\n  ```\n~~~ php\nx\n~~~\n:::"],
+            'unclosed tab' => [":::: tabs\n::: tab \"A\"\nx", ":::: tabs\n::: tab \"A\"\nx\n:::\n::::"],
+            'unclosed raw block in a tab' => [":::: tabs\n::: tab\ny\n\n``` =html\nx", ":::: tabs\n::: tab\ny\n\n``` =html\nx\n```\n:::\n::::"],
+            'Markdown mode' => ["::: code-group\ntext\n~~~ php\nx", "::: code-group\ntext\n~~~ php\nx\n~~~\n:::", true],
+            'collapsed reference' => [
+                ":::: tabs\n::: tab\n[Read][] ![Read][]\n:::\n::::\n\n[Read]: https://example.com",
+                ":::: tabs\n::: tab\n[Read][] ![Read][]\n:::\n::::\n\n[Read]: https://example.com",
+            ],
+            'definition as code' => [
+                ":::: tabs\n::: tab\n[Read][r]\n\n```\n[r]: fake\n```\n:::\n::::\n\n[r]: https://example.com",
+                ":::: tabs\n::: tab\n[Read][r]\n\n```\n[r]: fake\n```\n:::\n::::\n\n[r]: https://example.com",
+            ],
+            'later definition wins' => [
+                ":::: tabs\n::: tab\n[Read][r]\n\n[r]: /a\n:::\n::::\n\n[r]: /b",
+                ":::: tabs\n::: tab\n[Read][r]\n\n[r]: /a\n:::\n::::\n\n[r]: /b",
+            ],
+            'table caption' => [
+                ":::: tabs\n::: tab\n| a |\n^ [Read][r]\n:::\n::::\n\n[r]: /b",
+                ":::: tabs\n::: tab\n| a |\n^ [Read][r]\n:::\n::::\n\n[r]: /b",
+            ],
             'unclosed without a panel' => ["::: tabs\nOnly text.", "::: tabs\nOnly text.\n:::"],
             'nested div and a definition outside' => [
                 "::::: tabs\n:::: tab\n### A\n\n[Read][r]\n\n::: note\nx\n:::\n::::\n:::::\n\n{title=\"A \\\"b\\\"\"}\n[r]: https://example.com",
@@ -779,6 +809,14 @@ class ConverterTest extends TestCase
                 ":::: tabs\n::: tab\n[Intro][]\n:::\n::::",
             ],
         ];
+    }
+
+    public function testEditorPutsDefinitionsBeforeAGroupThatStaysOpen(): void
+    {
+        $expected = "[r]: /b\n\n:::: tabs\n::: tab\n[Read][r]\n\n%%%\nx";
+        preg_match('/<div[^>]* data-djot-src="([^"]*)"/', $this->converter->convertExcerpt($expected), $matches);
+
+        $this->assertSame($expected, html_entity_decode($matches[1] ?? ''));
     }
 
     public function testExcerptKeepsTabLabelsApart(): void

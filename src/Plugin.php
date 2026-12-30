@@ -203,9 +203,13 @@ class Plugin
      */
     public function filterContent(string $content): string
     {
-        if (!$this->shouldFilterContent()) {
+        // A protected post arrives as WordPress's password form, not as Djot.
+        if (!$this->shouldFilterContent() || post_password_required()) {
             return $content;
         }
+
+        // WordPress puts this anchor in place of <!--more-->. Djot would print it as text.
+        $content = (string)preg_replace('#<span id="more-\d+"></span>#', '', $content);
 
         // Skip if content contains rendered Djot blocks (already processed by Gutenberg)
         if (str_contains($content, 'wpdjot-block-rendered')) {

@@ -135,7 +135,7 @@ $wpdjot_check('mermaid skipped on archive views', !$wpdjot_mermaid_enqueued([]))
 $wpdjot_feed_post = wp_insert_post([
     'post_title' => 'Feed integration check',
     'post_status' => 'publish',
-    'post_content' => "# Feed heading\n\n``` php\n\$a = 1;\n```",
+    'post_content' => "# Feed heading\n\n``` php\n\$a = 1;\n```\n\n<!--more-->\n\nRest of the post.",
 ]);
 $wpdjot_prev_query = $GLOBALS['wp_query'];
 $wpdjot_with_feed = array_merge(is_array($wpdjot_prev_options) ? $wpdjot_prev_options : [], [
@@ -144,18 +144,34 @@ $wpdjot_with_feed = array_merge(is_array($wpdjot_prev_options) ? $wpdjot_prev_op
     'permalinks_enabled' => true,
 ]);
 update_option('wpdjot_settings', $wpdjot_with_feed);
+remove_all_filters('the_content', 5);
 $wpdjot_feed_plugin = new \WpDjot\Plugin();
 $wpdjot_feed_plugin->init();
-$GLOBALS['wp_query'] = new WP_Query(['feed' => 'rss2']);
-$GLOBALS['wp_query']->is_feed = true;
-$GLOBALS['post'] = get_post($wpdjot_feed_post);
-setup_postdata($GLOBALS['post']);
-$wpdjot_feed_html = $wpdjot_feed_plugin->filterContent($GLOBALS['post']->post_content);
+$wpdjot_feed_content = static function (int $postId): string {
+    $GLOBALS['wp_query'] = new WP_Query(['p' => $postId, 'feed' => 'rss2']);
+    $GLOBALS['wp_query']->is_feed = true;
+    $GLOBALS['wp_query']->the_post();
+
+    return get_the_content_feed('rss2');
+};
+$wpdjot_feed_html = $wpdjot_feed_content($wpdjot_feed_post);
 $wpdjot_check(
     'feed renders Djot without permalinks',
     str_contains($wpdjot_feed_html, '<h1') && str_contains($wpdjot_feed_html, '<pre')
         && !str_contains($wpdjot_feed_html, 'wpdjot-permalink') && !str_contains($wpdjot_feed_html, '```'),
     $wpdjot_snippet($wpdjot_feed_html),
+);
+$wpdjot_check(
+    'feed drops the read-more anchor',
+    str_contains($wpdjot_feed_html, 'Rest') && !str_contains($wpdjot_feed_html, 'more-' . $wpdjot_feed_post),
+    $wpdjot_snippet(substr($wpdjot_feed_html, -200)),
+);
+wp_update_post(['ID' => $wpdjot_feed_post, 'post_password' => 'x']);
+$wpdjot_protected_html = $wpdjot_feed_content($wpdjot_feed_post);
+$wpdjot_check(
+    'feed keeps the placeholder of a protected post',
+    !str_contains($wpdjot_protected_html, '&lt;') && !str_contains($wpdjot_protected_html, 'Feed heading'),
+    $wpdjot_snippet($wpdjot_protected_html),
 );
 $GLOBALS['wp_query'] = $wpdjot_prev_query;
 wp_reset_postdata();

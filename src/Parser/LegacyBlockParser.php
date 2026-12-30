@@ -6,9 +6,15 @@ namespace WpDjot\Parser;
 
 use Djot\Node\Block\CodeBlock;
 use Djot\Node\Block\Div;
+use Djot\Node\Block\Paragraph;
 use Djot\Node\Document;
+use Djot\Node\Inline\Abbreviation;
+use Djot\Node\Inline\Image;
+use Djot\Node\Inline\Link;
+use Djot\Node\Inline\Text;
 use Djot\Node\Node;
 use Djot\Parser\BlockParser;
+use WeakMap;
 
 // Prevent direct access
 if (!defined('ABSPATH')) {
@@ -23,6 +29,11 @@ if (!defined('ABSPATH')) {
  */
 class LegacyBlockParser extends BlockParser
 {
+    /**
+     * @var \WeakMap<\Djot\Node\Block\Div, string> The missing closing fence by group.
+     */
+    private WeakMap $unclosedGroups;
+
     public function __construct(
         bool $collectWarnings = false,
         bool $strictMode = false,
@@ -35,6 +46,7 @@ class LegacyBlockParser extends BlockParser
             blocksInterruptParagraphs: $markdownMode,
             nestedListsWithoutBlankLine: $markdownMode,
         );
+        $this->unclosedGroups = new WeakMap();
         $this->fencedBlockParser = new LegacyFencedBlockParser();
     }
 
@@ -42,7 +54,7 @@ class LegacyBlockParser extends BlockParser
     {
         $document = parent::parse($input);
         if ($this->keepSource) {
-            $this->keepGroupSources($document);
+            $this->completeGroups($document);
         }
 
         return $document;
@@ -82,32 +94,119 @@ class LegacyBlockParser extends BlockParser
     }
 
     /**
-     * An unclosed group, or one that uses definitions from outside, has no source here. The extensions rebuild it.
+     * @param \Djot\Node\Node $parent
+     * @param array<string> $lines
+     * @param int $start
+     * @param array<int>|null $lineMap
      */
-    private function keepGroupSources(Node $node): void
+    protected function tryParseDiv(Node $parent, array $lines, int $start, ?array $lineMap = null): ?int
+    {
+        $attributeLines = $this->pendingAttributeSourceLines;
+        $count = parent::tryParseDiv($parent, $lines, $start, $lineMap);
+        if ($count === null || !$this->keepSource) {
+            return $count;
+        }
+
+        $children = $parent->getChildren();
+        $div = end($children);
+        if ($div instanceof Div && $this->isGroup($div)) {
+            $div->setAttribute('data-djot-src', implode("\n", [...$attributeLines, ...array_slice($lines, $start, $count)]));
+            if ($div->getSource() === null) {
+                // It ends with the block around it, not with a fence.
+                $this->unclosedGroups[$div] = $this->fencedBlockParser->parseDivFenceOpener($lines[$start])['fence'] ?? ':::';
+            }
+        }
+
+        return $count;
+    }
+
+    private function isGroup(Node $node): bool
+    {
+        return $node instanceof Div && ($node->hasClass('tabs') || $node->hasClass('code-group'));
+    }
+
+    /**
+     * Add the closing fence, and before it the one of a code block that is still open.
+     */
+    private function closeGroup(string $source, string $closer): string
+    {
+        $closed = $source . "\n" . $closer;
+        if ($this->isOneBlock($closed)) {
+            return $closed;
+        }
+
+        $code = null;
+        foreach (explode("\n", $source) as $line) {
+            if ($code === null) {
+                $code = $this->fencedBlockParser->parseCodeFenceOpener($line);
+            } elseif ($this->fencedBlockParser->isCodeFenceCloser($line, $code['char'], $code['length'])) {
+                $code = null;
+            }
+        }
+
+        return $code === null ? $closed : $source . "\n" . $code['indent'] . $code['fence'] . "\n" . $closer;
+    }
+
+    private function isOneBlock(string $source): bool
+    {
+        $children = (new self())->parse($source . "\n\nx")->getChildren();
+
+        return ($children[1] ?? null) instanceof Paragraph;
+    }
+
+    /**
+     * A group is saved as text, so it needs its closing fence and the definitions it uses. The editor drops
+     * definitions elsewhere, as they have no HTML. Groups inside a group are part of its text.
+     */
+    private function completeGroups(Node $node): void
     {
         foreach ($node->getChildren() as $child) {
-            if ($child instanceof Div && ($child->hasClass('tabs') || $child->hasClass('code-group'))) {
-                $source = $child->getSource();
-                if ($source !== null) {
-                    $child->setAttribute('data-djot-src', $source);
-                } elseif ($child->hasClass('code-group')) {
-                    $this->dropCodeSources($child);
-                }
+            if (!$this->isGroup($child)) {
+                $this->completeGroups($child);
+
+                continue;
             }
-            $this->keepGroupSources($child);
+
+            $source = (string)$child->getAttribute('data-djot-src');
+            if ($child instanceof Div && isset($this->unclosedGroups[$child])) {
+                $source = $this->closeGroup($source, $this->unclosedGroups[$child]);
+            }
+            $definitions = array_filter(
+                $this->definitionsUsedIn($child),
+                static fn (string $start): bool => !preg_match('/^[ \t>]*' . preg_quote($start, '/') . '/m', $source),
+                ARRAY_FILTER_USE_KEY,
+            );
+            $child->setAttribute('data-djot-src', implode("\n\n", [$source, ...array_values($definitions)]));
         }
     }
 
     /**
-     * The code group extension would write the attribute into the rebuilt source.
+     * @return array<string, string> The definitions by their start, as in `[label]:`.
      */
-    private function dropCodeSources(Div $group): void
+    private function definitionsUsedIn(Node $node): array
     {
-        foreach ($group->getChildren() as $child) {
-            if ($child instanceof CodeBlock) {
-                $child->removeAttribute('data-djot-src');
+        $definitions = [];
+        $label = $node instanceof Link || $node instanceof Image ? $node->getReferenceLabel() : null;
+        $reference = $label === null ? null : $this->references[$label] ?? null;
+        // A heading has the line -1 and stays in the document.
+        if ($reference !== null && $reference->line >= 0) {
+            $attributes = '';
+            foreach ($reference->attributes as $name => $value) {
+                $attributes .= ($attributes === '' ? '' : ' ') . $name . '="' . addcslashes($value, '"\\') . '"';
+            }
+            $definitions["[{$label}]:"] = ($attributes === '' ? '' : "{{$attributes}}\n") . "[{$label}]: {$reference->url}";
+        }
+        if ($node instanceof Abbreviation) {
+            $text = $node->getChildren()[0] ?? null;
+            $short = $text instanceof Text ? $text->getContent() : '';
+            if (isset($this->abbreviations[$short])) {
+                $definitions["*[{$short}]:"] = "*[{$short}]: {$this->abbreviations[$short]}";
             }
         }
+        foreach ($node->getChildren() as $child) {
+            $definitions += $this->definitionsUsedIn($child);
+        }
+
+        return $definitions;
     }
 }

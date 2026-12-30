@@ -736,8 +736,8 @@ class ConverterTest extends TestCase
         ];
     }
 
-    #[DataProvider('rebuiltContainerSourceProvider')]
-    public function testEditorRebuildsAContainerThatIsNotComplete(string $djot, string $expected): void
+    #[DataProvider('completedContainerSourceProvider')]
+    public function testEditorCompletesTheContainerSource(string $djot, string $expected): void
     {
         // The second round must not add anything.
         foreach ([$djot, $expected] as $source) {
@@ -750,14 +750,33 @@ class ConverterTest extends TestCase
     /**
      * @return array<string, array{string, string}>
      */
-    public static function rebuiltContainerSourceProvider(): array
+    public static function completedContainerSourceProvider(): array
     {
         return [
             'unclosed code group' => ["::: code-group\n``` php [A]\nx\n```", "::: code-group\n``` php [A]\nx\n```\n:::"],
             'unclosed code in it' => ["::: code-group\n``` php [A]\nx", "::: code-group\n``` php [A]\nx\n```\n:::"],
-            'definition outside' => [
-                ":::: tabs\n::: tab\n### A\n\n[Read this][guide]\n:::\n::::\n\n[guide]: https://example.com/guide",
-                ":::: tabs\n\n::: tab\n### A\n\n[Read this](https://example.com/guide)\n:::\n::::",
+            'unclosed tilde fence with backticks' => ["::: code-group\n~~~ js [`a`]\nx", "::: code-group\n~~~ js [`a`]\nx\n~~~\n:::"],
+            'unclosed code in a list' => [":::: tabs\n::: tab\n- ``` php\n  x", ":::: tabs\n::: tab\n- ``` php\n  x\n::::"],
+            'unclosed without a panel' => ["::: tabs\nOnly text.", "::: tabs\nOnly text.\n:::"],
+            'nested div and a definition outside' => [
+                "::::: tabs\n:::: tab\n### A\n\n[Read][r]\n\n::: note\nx\n:::\n::::\n:::::\n\n{title=\"A \\\"b\\\"\"}\n[r]: https://example.com",
+                "::::: tabs\n:::: tab\n### A\n\n[Read][r]\n\n::: note\nx\n:::\n::::\n:::::\n\n{title=\"A \\\"b\\\"\"}\n[r]: https://example.com",
+            ],
+            'filtered block and a definition outside' => [
+                "[r]: https://example.com\n\n:::: tabs\n::: tab\n[Read][r]\n\n``` =html\n<b>x</b>\n```\n:::\n::::",
+                ":::: tabs\n::: tab\n[Read][r]\n\n``` =html\n<b>x</b>\n```\n:::\n::::\n\n[r]: https://example.com",
+            ],
+            'abbreviation outside' => [
+                ":::: tabs\n::: tab\nHTML\n:::\n::::\n\n*[HTML]: Markup",
+                ":::: tabs\n::: tab\nHTML\n:::\n::::\n\n*[HTML]: Markup",
+            ],
+            'definition inside' => [
+                ":::: tabs\n::: tab\n[Read][r]\n\n[r]: https://example.com\n:::\n::::",
+                ":::: tabs\n::: tab\n[Read][r]\n\n[r]: https://example.com\n:::\n::::",
+            ],
+            'heading reference' => [
+                "# Intro\n\n:::: tabs\n::: tab\n[Intro][]\n:::\n::::",
+                ":::: tabs\n::: tab\n[Intro][]\n:::\n::::",
             ],
         ];
     }

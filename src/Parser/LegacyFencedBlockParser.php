@@ -37,14 +37,14 @@ class LegacyFencedBlockParser extends FencedBlockParser
 
         $rest = $m['rest'] ?? '';
         if (str_contains($m['language'] . $rest, '`')) {
-            if (str_contains($m['fence'], '`')) {
+            // Fine behind tildes, but djot-php refuses them. A control character stands in for them.
+            if (str_contains($m['fence'], '`') || str_contains($line, "\x01")) {
                 return null;
             }
 
-            // Fine behind tildes. The parser replaces NUL in the source, so it is free as a stand-in.
-            $opener = $this->parseCodeFenceOpener(str_replace('`', "\0", $line));
+            $opener = $this->parseCodeFenceOpener(str_replace('`', "\x01", $line));
             if ($opener !== null) {
-                $opener['info'] = str_replace("\0", '`', $opener['info']);
+                $opener['info'] = str_replace("\x01", '`', $opener['info']);
             }
 
             return $opener;

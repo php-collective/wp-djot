@@ -48,6 +48,7 @@ class LegacyBlockParserTest extends TestCase
     {
         $this->assertStringContainsString('language-js [`test`]">x', $this->convert("~~~ js [`test`]\nx\n~~~"));
         $this->assertStringContainsString('<code class="language-js">', $this->convert("~~~ js `a`\nx\n~~~"));
+        $this->assertStringContainsString('language-`js` [f]', $this->convert("~~~ `js` [f]\nx\n~~~"));
         $this->assertStringNotContainsString('<pre>', $this->convert("``` js `a`\nx\n```"));
     }
 

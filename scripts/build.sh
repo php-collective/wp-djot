@@ -19,6 +19,12 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
+if [ ! -x "$PLUGIN_DIR/vendor/bin/rector" ]; then
+    echo "Error: vendor/bin/rector is missing, run 'composer install' first. WordPress.org rejects the undowngraded syntax."
+    rm -rf "$TMP_DIR"
+    exit 1
+fi
+
 ZIP_NAME="wp-djot-${VERSION}.zip"
 echo "Building wp-djot $VERSION..."
 

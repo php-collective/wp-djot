@@ -820,7 +820,7 @@ class Converter
         }
 
         // wpautop() turns a line break here into <br>, and the active tab is styled by `input:checked + label`.
-        $html = preg_replace('#(<input type="radio"[^>]*>)\n(<label [^>]*class="(?:tabs|code-group)-label"[^>]*>.*?</label>)\n#s', '$1$2', $html) ?? $html;
+        $html = preg_replace('#(<input type="radio"[^>]*>)\n(<label [^>]*class="(?:tabs|code-group)-label"[^>]*>.*?</label>)\n#s', '$1 $2 ', $html) ?? $html;
 
         // Add djot-content wrapper class for styling
         if ($html) {

@@ -33,6 +33,7 @@ class LegacyBlockParserTest extends TestCase
             'code after a thematic break' => ["***\n``` js jsx\nx\n```", "***\n``` js\nx\n```"],
             'more classes' => ["::: note wide -big 2x\nx\n:::", "{.wide .-big .2x}\n::: note\nx\n:::"],
             'class with a colon' => ["::: md:wide\nx\n:::", "{class=\"md:wide\"}\n:::\nx\n:::"],
+            'more classes with a colon' => ["::: note md:wide w-1/2\nx\n:::", "{class=\"md:wide w-1/2\"}\n::: note\nx\n:::"],
             'quoted title' => ["::: note \"My title\"\nx\n:::", "{title=\"My title\"}\n::: note\nx\n:::"],
             'title with a quote' => ["::: note It's 5\" wide\nx\n:::", "{title=\"It's 5\\\" wide\"}\n::: note\nx\n:::"],
             'tab label' => [":::: tabs\n::: tab [One]\nx\n:::\n::::", ":::: tabs\n{label=\"One\"}\n::: tab\nx\n:::\n::::"],
@@ -41,6 +42,13 @@ class LegacyBlockParserTest extends TestCase
             'div in a quote' => ["> ::: note wide\n> x\n> :::", "> {.wide}\n> ::: note\n> x\n> :::"],
             'below an attribute line' => ["{#a}\n::: note wide\nx\n:::", "{#a}\n{.wide}\n::: note\nx\n:::"],
         ];
+    }
+
+    public function testTildeFenceMayHoldBackticks(): void
+    {
+        $this->assertStringContainsString('language-js [`test`]">x', $this->convert("~~~ js [`test`]\nx\n~~~"));
+        $this->assertStringContainsString('<code class="language-js">', $this->convert("~~~ js `a`\nx\n~~~"));
+        $this->assertStringNotContainsString('<pre>', $this->convert("``` js `a`\nx\n```"));
     }
 
     #[DataProvider('unchangedProvider')]

@@ -2,7 +2,7 @@
 Contributors: markmarkmark
 Tags: djot, markup, markdown, syntax-highlighting, code
 Requires at least: 6.3
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 8.2
 Stable tag: 1.5.19
 License: MIT
@@ -96,6 +96,7 @@ Yes, you can use the shortcode block to add Djot content in the block editor.
 * Security: event handlers and javascript: URLs are removed from tabs, code groups, Mermaid blocks and kbd, abbr and dfn spans. Before, everyone allowed to write posts could add a script this way. Comments were not affected.
 * Security: Markdown that is pasted or migrated can no longer turn text into live raw HTML.
 * Updated the bundled djot-php library to 0.1.39.
+* Tested up to WordPress 7.2.
 * Posts are rendered in RSS and Atom feeds. Before, subscribers got the Djot source.
 * Djot is parsed as in the reference implementation. A tab in the indentation of a list counts as one column, so lists that mix tabs and spaces can nest differently.
 * Titled tabs such as ::: tab "Overview" show their title as the label.

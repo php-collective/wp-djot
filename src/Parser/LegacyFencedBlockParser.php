@@ -30,21 +30,35 @@ class LegacyFencedBlockParser extends FencedBlockParser
         $opener = parent::parseCodeFenceOpener($line);
         if (
             $opener !== null
-            || !preg_match('/^(?<fence>\s*(?:`{3,}|~{3,})\s*)(?<language>[^\s=`~]\S*)\s+(?<rest>.*)$/', $line, $m)
-            || str_contains($m['language'] . $m['rest'], '`')
+            || !preg_match('/^(?<fence>\s*(?:`{3,}|~{3,})\s*)(?<language>[^\s=~]\S*)(?:\s+(?<rest>.*))?$/', $line, $m)
         ) {
             return $opener;
         }
 
-        $lineNumbers = preg_match('/(?:^|\s)(#(?:=\d+)?)(?=\s|$)/', $m['rest'], $number) ? ' ' . $number[1] : '';
-        $filename = preg_match('/(?:^|\s)(\[[^\]]+\])\s*$/', $m['rest'], $file) ? ' ' . $file[1] : '';
+        $rest = $m['rest'] ?? '';
+        if (str_contains($m['language'] . $rest, '`')) {
+            if (str_contains($m['fence'], '`')) {
+                return null;
+            }
+
+            // Fine behind tildes. The parser replaces NUL in the source, so it is free as a stand-in.
+            $opener = $this->parseCodeFenceOpener(str_replace('`', "\0", $line));
+            if ($opener !== null) {
+                $opener['info'] = str_replace("\0", '`', $opener['info']);
+            }
+
+            return $opener;
+        }
+
+        $lineNumbers = preg_match('/(?:^|\s)(#(?:=\d+)?)(?=\s|$)/', $rest, $number) ? ' ' . $number[1] : '';
+        $filename = preg_match('/(?:^|\s)(\[[^\]]+\])\s*$/', $rest, $file) ? ' ' . $file[1] : '';
 
         return parent::parseCodeFenceOpener($m['fence'] . $m['language'] . $lineNumbers . $filename)
             ?? parent::parseCodeFenceOpener($m['fence'] . $m['language']);
     }
 
     /**
-     * More words are more classes, as before. Anything else can only be meant as the title.
+     * More words are more classes, as before. Quoted or bracketed text can only be meant as the title.
      *
      * @return array{fence: string, length: int, className: string, attributes: array<string, string>}|null
      */
@@ -65,7 +79,7 @@ class LegacyFencedBlockParser extends FencedBlockParser
             $attributes = AttributeParser::parse(substr($rest, 1, -1));
             $className .= ' ' . ($attributes['class'] ?? '');
             unset($attributes['class']);
-        } elseif (preg_match('/^(?:[\w-]++(?:\s++[\w-]++)*+)?$/', $rest)) {
+        } elseif (preg_match('/^(?:(?!\[)[^\s"\'{}]++(?:\s++(?!\[)[^\s"\'{}]++)*+)?$/', $rest)) {
             $className .= ' ' . $rest;
         } else {
             $name = $m['class'] === 'tab' ? 'label' : 'title';

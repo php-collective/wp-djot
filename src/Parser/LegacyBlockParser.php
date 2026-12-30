@@ -6,6 +6,7 @@ namespace WpDjot\Parser;
 
 use Djot\Node\Block\CodeBlock;
 use Djot\Node\Block\Div;
+use Djot\Node\Document;
 use Djot\Node\Node;
 use Djot\Parser\BlockParser;
 
@@ -35,6 +36,16 @@ class LegacyBlockParser extends BlockParser
             nestedListsWithoutBlankLine: $markdownMode,
         );
         $this->fencedBlockParser = new LegacyFencedBlockParser();
+    }
+
+    public function parse(string $input): Document
+    {
+        $document = parent::parse($input);
+        if ($this->keepSource) {
+            $this->keepGroupSources($document);
+        }
+
+        return $document;
     }
 
     /**
@@ -71,30 +82,32 @@ class LegacyBlockParser extends BlockParser
     }
 
     /**
-     * @param \Djot\Node\Node $parent
-     * @param array<string> $lines
-     * @param int $start
-     * @param array<int>|null $lineMap
+     * An unclosed group, or one that uses definitions from outside, has no source here. The extensions rebuild it.
      */
-    protected function tryParseDiv(Node $parent, array $lines, int $start, ?array $lineMap = null): ?int
+    private function keepGroupSources(Node $node): void
     {
-        $attributeLines = $this->pendingAttributeSourceLines;
-        $count = parent::tryParseDiv($parent, $lines, $start, $lineMap);
-        if ($count === null || !$this->keepSource) {
-            return $count;
-        }
-
-        $children = $parent->getChildren();
-        $div = end($children);
-        if ($div instanceof Div && ($div->hasClass('tabs') || $div->hasClass('code-group'))) {
-            $source = [...$attributeLines, ...array_slice($lines, $start, $count)];
-            if ($div->getSource() === null) {
-                // It ends with the block around it, not with a fence.
-                $source[] = (string)($this->fencedBlockParser->parseDivFenceOpener($lines[$start])['fence'] ?? ':::');
+        foreach ($node->getChildren() as $child) {
+            if ($child instanceof Div && ($child->hasClass('tabs') || $child->hasClass('code-group'))) {
+                $source = $child->getSource();
+                if ($source !== null) {
+                    $child->setAttribute('data-djot-src', $source);
+                } elseif ($child->hasClass('code-group')) {
+                    $this->dropCodeSources($child);
+                }
             }
-            $div->setAttribute('data-djot-src', implode("\n", $source));
+            $this->keepGroupSources($child);
         }
+    }
 
-        return $count;
+    /**
+     * The code group extension would write the attribute into the rebuilt source.
+     */
+    private function dropCodeSources(Div $group): void
+    {
+        foreach ($group->getChildren() as $child) {
+            if ($child instanceof CodeBlock) {
+                $child->removeAttribute('data-djot-src');
+            }
+        }
     }
 }

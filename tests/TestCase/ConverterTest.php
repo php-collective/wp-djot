@@ -733,8 +733,40 @@ class ConverterTest extends TestCase
             'raw block in a tab' => [":::: tabs\n::: tab \"A\"\ny\n\n``` =html\n<b>x</b>\n```\n:::\n::::"],
             'code group' => ["::: code-group\n\n```php a.php [A]\nx\n```\n\n:::"],
             'code group with attributes' => ["{#a}\n::: code-group\n``` php [A]\nx\n```\n:::"],
-            'unclosed code group' => ["::: code-group\n``` php [A]\nx\n```", "::: code-group\n``` php [A]\nx\n```\n:::"],
         ];
+    }
+
+    #[DataProvider('rebuiltContainerSourceProvider')]
+    public function testEditorRebuildsAContainerThatIsNotComplete(string $djot, string $expected): void
+    {
+        // The second round must not add anything.
+        foreach ([$djot, $expected] as $source) {
+            preg_match('/<div[^>]* data-djot-src="([^"]*)"/', $this->converter->convertExcerpt($source), $matches);
+
+            $this->assertSame($expected, rtrim(html_entity_decode($matches[1] ?? '')));
+        }
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function rebuiltContainerSourceProvider(): array
+    {
+        return [
+            'unclosed code group' => ["::: code-group\n``` php [A]\nx\n```", "::: code-group\n``` php [A]\nx\n```\n:::"],
+            'unclosed code in it' => ["::: code-group\n``` php [A]\nx", "::: code-group\n``` php [A]\nx\n```\n:::"],
+            'definition outside' => [
+                ":::: tabs\n::: tab\n### A\n\n[Read this][guide]\n:::\n::::\n\n[guide]: https://example.com/guide",
+                ":::: tabs\n\n::: tab\n### A\n\n[Read this](https://example.com/guide)\n:::\n::::",
+            ],
+        ];
+    }
+
+    public function testExcerptKeepsTabLabelsApart(): void
+    {
+        $html = $this->converter->convertExcerpt(":::: tabs\n{label=One}\n::: tab\nx\n:::\n{label=Two}\n::: tab\ny\n:::\n::::");
+
+        $this->assertMatchesRegularExpression('/One\s+Two\s+x/', strip_tags($html));
     }
 
     public function testPostsHaveNoEventHandlersOnExtensionMarkup(): void
@@ -758,8 +790,8 @@ class ConverterTest extends TestCase
     {
         $html = $this->converter->convertArticle(":::: tabs\n{label=A}\n::: tab\nx\n:::\n{label=B}\n::: tab\ny\n:::\n::::");
 
-        $this->assertStringContainsString(' checked><label', $html);
-        $this->assertStringContainsString('</label><input', $html);
+        $this->assertStringContainsString(' checked> <label', $html);
+        $this->assertStringContainsString('</label> <input', $html);
     }
 
     public function testQuotedTabTitleBecomesTheLabel(): void

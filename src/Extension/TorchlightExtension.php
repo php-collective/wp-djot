@@ -92,14 +92,15 @@ class TorchlightExtension implements ExtensionInterface
         }
 
         $rawLanguage = $block->getLanguage() ?: 'text';
-        $code = $block->getContent();
+        // The content ends with the line break before the closing fence.
+        $code = (string)preg_replace('/\n\z/', '', $block->getContent());
 
         // Parse language string for options (e.g., "php #" or "php #=42" or "php [config.php]")
         $parsed = $this->parseLanguageOptions($rawLanguage);
         $language = $parsed['language'];
         $showLineNumbers = $parsed['lineNumbers'] || $this->showLineNumbers;
         $filename = $parsed['filename'];
-        $djotSrc = $this->roundTripMode ? $this->reconstructCodeBlockSource($block, $rawLanguage) : null;
+        $djotSrc = $this->roundTripMode ? ($block->getAttribute('data-djot-src') ?? $this->reconstructCodeBlockSource($block, $rawLanguage)) : null;
 
         // The visual editor and wp-admin previews depend on a plain <pre><code>
         // shape. Torchlight/Phiki markup is fine for frontend rendering but is

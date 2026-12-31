@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The block sidebar no longer offers "Visual" when the visual editor is disabled in the settings. The button opened an empty editor.
+
 ## [1.5.19] - 2026-12-31
 
 ### Security

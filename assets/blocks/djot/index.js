@@ -2084,7 +2084,7 @@
                                     onClick: switchToWriteMode,
                                     style: { flex: 1 },
                                 }, __( 'Write', 'djot-markup' ) ),
-                                wp.element.createElement( Button, {
+                                visualEditorEnabled && wp.element.createElement( Button, {
                                     variant: editorMode === 'visual' ? 'primary' : 'secondary',
                                     onClick: switchToVisualMode,
                                     style: { flex: 1 },

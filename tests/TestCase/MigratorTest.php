@@ -710,6 +710,7 @@ class MigratorTest extends TestCase
             'comment start in code and its end behind a comment' => ["```\n<!--\n```\n\n<!-- b -->c --> d", '<!-- b -->c'],
             'comment start between escaped backticks' => ['**a** \` b `<!--` c \` --> d', '<!--` c'],
             'indented tag behind a comment in plain text' => ["a\n\n<!-- b\n\n    -->\n    <x>c", '<x>c'],
+            'comment start in code over two lines' => ["**a** `b\n\\\\<!--` c `-->", '<!--` c'],
             'attribute with spaces' => ['**a** <span title= "<!--">b</span> <!-- c -->d', '<!--">b</span> <!-- c -->'],
             'attribute with an apostrophe' => ['**a** <span title="it\'s > <!--">b</span> -->d', '<!--">b</span> -->'],
             'Markdown with a comment without an end' => ["**a**\n\n<!-- b", '<!-- b'],

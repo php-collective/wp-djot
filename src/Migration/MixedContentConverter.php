@@ -253,8 +253,8 @@ class MixedContentConverter
             return true;
         }
         if (str_contains($inner, '`')) {
-            $line = substr($before, (int)strrpos("\n" . $before, "\n"));
-            if (str_contains($line . ' ' . $inner, '\\`') || str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
+            $paragraph = (string)preg_replace('/^.*\n[ \t]*\n/s', '', $before);
+            if (str_contains($paragraph . ' ' . $inner, '\\`') || str_contains($this->removeCode($paragraph) . $this->removeCode($inner), '`')) {
                 return true;
             }
         }

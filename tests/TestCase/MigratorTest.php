@@ -606,6 +606,35 @@ class MigratorTest extends TestCase
         ];
     }
 
+    #[DataProvider('provideCommentsWithoutHtml')]
+    public function testCommentsAreRemovedWithoutHtml(string $content, string $expected): void
+    {
+        $this->createPost(77, $content);
+        $this->createComment(77, $content);
+
+        $this->assertSame($expected, trim($this->migrator->migrate(77, dryRun: true)['converted'] ?? ''));
+        $this->assertSame($expected, trim($this->migrator->migrateComment(77, dryRun: true)['converted'] ?? ''));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function provideCommentsWithoutHtml(): array
+    {
+        return [
+            'Markdown' => ["# T\n\n<!-- note -->\n\n**b**", "# T\n\n*b*"],
+            'in a line' => ['**a** <!-- note -->b', '*a* b'],
+            'in a list' => ["- **a**\n\n    <!-- note -->\n    b", "- *a*\n\n    b"],
+            'plain text' => ["a\n\n<!-- note -->\n\nb", "a\n\n\nb"],
+            'markers' => ["**a**\n\n<!--more-->\n\nb\n\n<!--nextpage-->\n\nc", "*a*\n\n<!--more-->\n\nb\n\n<!--nextpage-->\n\nc"],
+            'code' => ["**a** `<!-- b -->`\n\n```\n<!-- c -->\n```", "*a* `<!-- b -->`\n\n```\n<!-- c -->\n```"],
+            'indented code without a comment' => [
+                "**a** <!-- note -->\n\n    <section>",
+                "*a* \n\n```\n<section>\n```",
+            ],
+        ];
+    }
+
     #[DataProvider('provideUncertainContent')]
     public function testUncertainPlacesStopTheMigration(string $content, string $quote): void
     {
@@ -636,6 +665,8 @@ class MigratorTest extends TestCase
             'element behind a tab' => ["<p>**a**</p>\n\n\t<div>x</div>", '<div>x</div>'],
             'code in a list item' => ["<p>**a**</p>\n\n- b\n\n      <em>c</em>", '<em>c</em>'],
             'second line of code' => ["<p>**a**</p>\n\n    x\n    <em>c</em>", '<em>c</em>'],
+            'Markdown with a comment that can be code' => ["**a**\n\n    <!-- b -->", '<!-- b -->'],
+            'Markdown with a comment without an end' => ["**a**\n\n<!-- b", '<!-- b'],
             'comment without an end' => ["<p>**a**</p>\n\n<!-- b", '<!-- b'],
             'comment opener in an attribute' => ['**a** <span title="<!--">b</span> <!-- c -->d', '<span title='],
         ];

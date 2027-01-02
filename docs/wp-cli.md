@@ -52,7 +52,8 @@ wp djot migrate --post-id=123 --force
 
 **Features:**
 - Automatic backup of original content. A migrated post or comment has to be rolled back before it can be migrated again, also with `--force`.
-- Refuses a post that mixes HTML and Markdown when it is not certain whether a line is code, a comment or formatted text. The message quotes the line.
+- Removes HTML comments, which Djot would show as text. WordPress markers such as `<!--more-->` stay.
+- Refuses a post when it is not certain whether a line is code, a comment or formatted text. The message quotes the line.
 - Preserves WordPress shortcodes
 - Preserves Gutenberg blocks
 - Converts HTML tags to Djot syntax

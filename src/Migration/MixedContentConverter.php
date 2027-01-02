@@ -78,17 +78,16 @@ class MixedContentConverter
         $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
         $this->tokens = 0;
 
-        $content = $this->removeComments(str_replace(["\r\n", "\r"], "\n", $content));
-
-        return trim($this->convertFlow($content, 0), "\n");
+        return trim($this->convertFlow($this->removeComments($content, true), 0), "\n");
     }
 
     /**
      * Remove the HTML comments, which Djot would print. Without certainty about what is a comment
      * and what is code, the content is refused.
      */
-    private function removeComments(string $content): string
+    public function removeComments(string $content, bool $hasHtml): string
     {
+        $content = str_replace(["\r\n", "\r"], "\n", $content);
         $mask = static fn (string $text): string => str_replace('<', ' ', $text);
         // Same length as the content, with the start of each comment but no markup of code and comments
         $searchable = $this->replace(
@@ -104,7 +103,7 @@ class MixedContentConverter
         if (preg_match('/<[a-z](?:[^<>"\']++|"[^"<]*+"|\'[^\'<]*+\')*+(?<==)["\'][^<>"\']*+<!--/i', $searchable, $matches, PREG_OFFSET_CAPTURE)) {
             $this->refuse($content, $matches[0][1]);
         }
-        $this->checkIndentation($content, $searchable);
+        $this->checkIndentation($content, $searchable, $hasHtml ? '/<[a-z\/!]/i' : '/<!--/');
 
         $comment = '<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->';
 
@@ -119,7 +118,7 @@ class MixedContentConverter
      * Refuse HTML outside of elements that is indented like code. Four spaces after a blank line
      * can be code, but also layout or a part of a list.
      */
-    private function checkIndentation(string $content, string $searchable): void
+    private function checkIndentation(string $content, string $searchable, string $markup): void
     {
         $elements = $this->findElements($searchable, self::BLOCK_TAGS, true);
         // Columns at which the content of the open list items starts
@@ -152,7 +151,7 @@ class MixedContentConverter
                 array_pop($lists);
             }
             if ($indent >= (end($lists) ?: 0) + 4) {
-                if ($canBeCode && preg_match('/<[a-z\/!]/i', $line)) {
+                if ($canBeCode && preg_match($markup, $line)) {
                     $this->refuse($content, $start);
                 }
 

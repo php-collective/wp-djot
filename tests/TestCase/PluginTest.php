@@ -227,6 +227,8 @@ class PluginTest extends TestCase
             'image label that starts with it' => ['![[djot]*x*[/djot]](/img)'],
             'link in an image label' => ['![a \![see [djot class="k"]*x*[/djot]](/a)](/img)'],
             'image label with a link' => ["![see [link](/a)\n[djot class=\"k\"]*x*[/djot]](/img)"],
+            'start tag in an image label' => ['![see [djot]](/img) then [djot]*x*[/djot]'],
+            'reference with brackets' => ["[go][djot] and [djot]*x*[/djot]\r\n\r\n[djot]: /posts?filter[year]=2026\r\n"],
             'reference with the same name' => ["[go][djot] and [djot]*x*[/djot]\n\n[djot]: /docs"],
         ];
     }
@@ -235,7 +237,7 @@ class PluginTest extends TestCase
     {
         $plugin = $this->pluginWith([]);
 
-        $html = $plugin->restoreShortcodes($plugin->filterContent("\\![see [djot]*x*[/djot]](/a)\n\n[djot]: *hello world*[/djot]"));
+        $html = $plugin->restoreShortcodes($plugin->filterContent("\\![see [djot]*x*[/djot]](/a)\n\n[djot]: *hello world*[/djot]\n\n```\n[djot]: /docs\n```"));
 
         $this->assertStringContainsString('<a href="/a">see [djot]*x*[/djot]</a>', $html);
         $this->assertStringContainsString('[djot]: *hello world*[/djot]', $html);

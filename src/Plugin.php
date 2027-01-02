@@ -263,10 +263,6 @@ class Plugin
         if (!str_contains($content, '[' . $tag)) {
             return $content;
         }
-        // A reference with the name of the shortcode: [text][djot] is a link
-        if (preg_match('#^[ \t]*\[' . preg_quote($tag, '#') . '\]:[ \t]*[^\s\[]*[ \t]*$#m', $content) === 1) {
-            return $content;
-        }
 
         // A link [djot](url) or a span [djot]{.class} is no shortcode, unless an end tag follows
         $name = preg_quote($tag, '#');
@@ -281,6 +277,10 @@ class Plugin
                 $searchable,
             ) ?? $searchable;
         }
+        // A reference with the name of the shortcode: [text][djot] is a link
+        if (preg_match('#^[ \t]*\[' . $name . '\]:(?![^\n]*\[/' . $name . '\])[ \t]*\S*\s*?$#m', $searchable) === 1) {
+            return $content;
+        }
         preg_match_all('/' . get_shortcode_regex([$tag]) . '/s', $searchable, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
         $key = 'WPDJOTSHORTCODE' . substr(md5($content), 0, 12) . 'N';
@@ -294,6 +294,10 @@ class Plugin
             $isEscaped = $before + $after === 2;
             if (!$hasBody || $isEscaped) {
                 continue;
+            }
+            // With a second start tag it is not certain where the shortcode starts
+            if (preg_match('#\[' . $name . '[\s\]]#', $match[5][0]) === 1) {
+                return $content;
             }
             // A single outer bracket belongs to the text around the shortcode
             $offset += $before;

@@ -11,6 +11,7 @@ if (!defined('ABSPATH')) {
 
 use Djot\Converter\HtmlToDjot;
 use Djot\Converter\MarkdownToDjot;
+use RuntimeException;
 
 /**
  * Converts content that mixes HTML and Markdown.
@@ -23,7 +24,28 @@ class MixedContentConverter
     /**
      * @var string
      */
-    private const BLOCK_TAGS = 'p|div|h[1-6]|ul|ol|table|blockquote|pre|hr|dl|figure';
+    private const BLOCK_TAGS = 'p|div|h[1-6]|ul|ol|table|blockquote|pre|hr|dl|figure|'
+        . 'section|article|aside|header|footer|main|nav|details|summary|address|form|fieldset';
+
+    /**
+     * @var string
+     */
+    private const CONTAINER_TAGS = 'div|blockquote|section|article|aside|header|footer|main|nav|details|form|fieldset';
+
+    /**
+     * Rest of a tag behind its name. A quoted attribute can contain the end character.
+     *
+     * @var string
+     */
+    private const TAG_REST = '(?:[^>"\']|"[^"]*"|\'[^\']*\')*+>';
+
+    /**
+     * A code block or code span, for the modifiers "ms". Uses the groups 1 and 2.
+     *
+     * @var string
+     */
+    private const CODE = '^[ \t>]*(`{3,}|~{3,})[^\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
+        . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
 
     /**
      * @var string
@@ -56,18 +78,27 @@ class MixedContentConverter
         $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
         $this->tokens = 0;
 
-        return trim($this->convertFlow(str_replace(["\r\n", "\r"], "\n", $content), 0), "\n");
+        $content = $this->replace(
+            '/' . self::CODE . '|<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->/ms',
+            static fn (array $matches): string => str_starts_with($matches[0], '<!--') ? '' : $matches[0],
+            str_replace(["\r\n", "\r"], "\n", $content),
+        );
+
+        return trim($this->convertFlow($content, 0), "\n");
     }
 
     private function convertFlow(string $content, int $depth): string
     {
         $blocks = [];
+        $hasList = preg_match('/^[ \t>]*' . self::LIST_ITEM . '[ \t]/m', $content) === 1;
         $markdown = '';
         $cursor = 0;
         foreach ($this->findElements($content, self::BLOCK_TAGS, true) as [$start, $end]) {
             $token = $this->createToken('BLOCK');
             $blocks[$token] = trim($this->convertBlock(substr($content, $start, $end - $start), $depth), "\n");
-            $markdown .= $this->openBlock(substr($content, $cursor, $start - $cursor)) . $token;
+            $text = $this->openBlock(substr($content, $cursor, $start - $cursor));
+            // Indentation inside an element is layout, unless a list gives it a meaning
+            $markdown .= ($depth > 0 && !$hasList ? rtrim($text, " \t") : $text) . $token;
             $markdown .= match (preg_match('/\G[ \t]*(\n?)[ \t]*(\n?|\z)/', $content, $gap, 0, $end) ? strlen($gap[1] . $gap[2]) : 0) {
                 0 => $end === strlen($content) ? '' : "\n\n",
                 1 => "\n",
@@ -104,8 +135,14 @@ class MixedContentConverter
             return $this->htmlConverter->convert($html);
         }
 
-        if ($depth < self::MAX_DEPTH && preg_match('/^(<(div|blockquote)\b[^>]*>)(.*)(<\/\2\s*>)$/is', $html, $matches)) {
-            $converted = $this->convertContainer($matches[1], $matches[3], $matches[4], $depth);
+        if ($depth < self::MAX_DEPTH && preg_match('/^<(' . self::CONTAINER_TAGS . ')\b' . self::TAG_REST . '/i', $html, $matches)) {
+            $closeStart = (int)strripos($html, '</' . $matches[1]);
+            $converted = $closeStart >= strlen($matches[0]) ? $this->convertContainer(
+                $matches[0],
+                substr($html, strlen($matches[0]), $closeStart - strlen($matches[0])),
+                substr($html, $closeStart),
+                $depth,
+            ) : null;
             if ($converted !== null) {
                 return $converted;
             }
@@ -113,11 +150,15 @@ class MixedContentConverter
 
         $texts = [];
         $literal = 0;
+        $tables = 0;
         $result = '';
-        foreach (preg_split('/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $index => $part) {
+        foreach (preg_split('/(<\/?[a-z]' . self::TAG_REST . '|<[^>]*>)/i', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $index => $part) {
             if ($index % 2 === 1) {
                 if (preg_match('/^<(\/?)(?:' . self::LITERAL_TAGS . ')\b/i', $part, $matches)) {
                     $literal = max(0, $literal + ($matches[1] === '' ? 1 : -1));
+                }
+                if (preg_match('/^<(\/?)table\b/i', $part, $matches)) {
+                    $tables += $matches[1] === '' ? 1 : -1;
                 }
                 $result .= $part;
 
@@ -131,11 +172,24 @@ class MixedContentConverter
                 continue;
             }
             $token = $this->createToken('TEXT');
-            $texts[$token] = trim($this->markdownConverter->convert((string)preg_replace('/\s+/', ' ', $text)));
+            $converted = trim($this->markdownConverter->convert((string)preg_replace('/\s+/', ' ', $text)));
+            $texts[$token] = $tables > 0 ? $this->escapePipes($converted) : $converted;
             $result .= str_replace($text, $token, $part);
         }
 
         return strtr($this->htmlConverter->convert($result), $texts);
+    }
+
+    /**
+     * Escape the pipes that would end a table cell. In code they do not.
+     */
+    private function escapePipes(string $djot): string
+    {
+        return $this->replace(
+            '/(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\\\\.|\|/s',
+            static fn (array $matches): string => $matches[0] === '|' ? '\|' : $matches[0],
+            $djot,
+        );
     }
 
     private function convertContainer(string $open, string $content, string $close, int $depth): ?string
@@ -230,12 +284,12 @@ class MixedContentConverter
      */
     private function findElements(string $content, string $names, bool $blocks): array
     {
-        $hidden = (string)preg_replace_callback(
-            '/^[ \t>]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t>]*\1[`~]*[ \t]*$|\z)|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\2(?!`)/ms',
+        $hidden = $this->replace(
+            '/' . self::CODE . '/ms',
             static fn (array $matches): string => str_replace('<', ' ', $matches[0]),
             $content,
         );
-        preg_match_all('/<(\/?)(' . $names . ')\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*+>/i', $hidden, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        preg_match_all('/<(\/?)(' . $names . ')\b' . self::TAG_REST . '/i', $hidden, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
         // Pair the tags in one pass: open[name] holds the indexes of the start tags still open.
         $ends = [];
@@ -287,25 +341,41 @@ class MixedContentConverter
      */
     private function restoreBlocks(string $djot, array $blocks): string
     {
-        return (string)preg_replace_callback(
-            '/^(.*?)(' . $this->token . 'BLOCK\d+MARK)/m',
-            static function (array $matches) use ($blocks): string {
-                // Later lines continue the quote or list item the block stands in
-                $indent = (string)preg_replace('/[^\s>]/', ' ', $matches[1]);
-                $lines = explode("\n", $blocks[$matches[2]] ?? $matches[2]);
+        preg_match_all('/' . $this->token . 'BLOCK\d+MARK/', $djot, $tokens, PREG_OFFSET_CAPTURE);
+        $result = '';
+        $cursor = 0;
+        foreach ($tokens[0] as [$token, $start]) {
+            if (!isset($blocks[$token])) {
+                continue;
+            }
+            $text = substr($djot, $cursor, $start - $cursor);
+            $result .= $text;
+            // Later lines continue the quote or list item the block stands in
+            $lineBreak = strrpos($text, "\n");
+            $indent = (string)preg_replace('/[^\s>]/', ' ', $lineBreak === false ? $text : substr($text, $lineBreak + 1));
+            foreach (explode("\n", $blocks[$token]) as $index => $line) {
+                $result .= match (true) {
+                    $index === 0 => $line,
+                    $line === '' => "\n" . rtrim($indent),
+                    default => "\n" . $indent . $line,
+                };
+            }
+            $cursor = $start + strlen($token);
+        }
 
-                return $matches[1] . implode("\n", array_map(
-                    static fn (string $line, int $index): string => match (true) {
-                        $index === 0 => $line,
-                        $line === '' => rtrim($indent),
-                        default => $indent . $line,
-                    },
-                    $lines,
-                    array_keys($lines),
-                ));
-            },
-            $djot,
-        );
+        return $result . substr($djot, $cursor);
+    }
+
+    /**
+     * @param string $pattern
+     * @param callable(array<string>): string $callback
+     * @param string $subject
+     *
+     * @throws \RuntimeException If PCRE gives up, which would otherwise empty the content
+     */
+    private function replace(string $pattern, callable $callback, string $subject): string
+    {
+        return preg_replace_callback($pattern, $callback, $subject) ?? throw new RuntimeException(preg_last_error_msg());
     }
 
     private function createToken(string $kind): string

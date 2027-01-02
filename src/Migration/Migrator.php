@@ -11,6 +11,7 @@ if (!defined('ABSPATH')) {
 
 use Djot\Converter\HtmlToDjot;
 use Djot\Converter\MarkdownToDjot;
+use RuntimeException;
 use WP_Query;
 
 /**
@@ -150,7 +151,14 @@ class Migrator
         }
 
         $original = $post->post_content;
-        $converted = $this->convert($original, $analysis);
+        try {
+            $converted = $this->convert($original, $analysis);
+        } catch (RuntimeException $exception) {
+            return [
+                'success' => false,
+                'message' => "Failed to convert post {$postId}: " . $exception->getMessage(),
+            ];
+        }
 
         if ($dryRun) {
             return [
@@ -161,8 +169,12 @@ class Migrator
             ];
         }
 
-        // Backup original content. WordPress removes one level of slashes from everything it stores.
-        update_post_meta($postId, $this->backupMetaKey, wp_slash($original));
+        if (!$this->addBackup('post', $postId, $this->backupMetaKey, $original)) {
+            return [
+                'success' => false,
+                'message' => "Failed to back up post {$postId}. Its content was not changed.",
+            ];
+        }
 
         // Update post
         $result = wp_update_post([
@@ -340,13 +352,23 @@ class Migrator
             ? [$this->backupMetaKey, $this->legacyBackupMetaKey]
             : [$this->commentBackupMetaKey, $this->legacyCommentBackupMetaKey];
         foreach ($keys as $key) {
-            $content = (string)($type === 'post' ? get_post_meta($id, $key, true) : get_comment_meta($id, $key, true));
-            if ($content !== '') {
-                return ['key' => $key, 'content' => $content];
+            if (metadata_exists($type, $id, $key)) {
+                $content = $type === 'post' ? get_post_meta($id, $key, true) : get_comment_meta($id, $key, true);
+
+                return ['key' => $key, 'content' => (string)$content];
             }
         }
 
         return null;
+    }
+
+    /**
+     * Store the original, unless a backup exists by now.
+     */
+    private function addBackup(string $type, int $id, string $key, string $content): bool
+    {
+        // WordPress removes one level of slashes from everything it stores
+        return add_metadata($type, $id, $key, wp_slash($content), true) !== false;
     }
 
     /**
@@ -394,18 +416,22 @@ class Migrator
      * @param string $content
      * @param array<string, string> $placeholders
      * @param string $nonce
+     *
+     * @throws \RuntimeException
      */
     private function protectGutenbergBlocks(string $content, array &$placeholders, string $nonce): string
     {
         // Match Gutenberg block comments
         $pattern = '/<!--\s*wp:[^>]+-->.*?<!--\s*\/wp:[^>]+-->/s';
 
-        return (string)preg_replace_callback($pattern, function (array $matches) use (&$placeholders, $nonce): string {
+        $result = preg_replace_callback($pattern, function (array $matches) use (&$placeholders, $nonce): string {
             $placeholder = 'WPDJOTBLOCK' . $nonce . count($placeholders) . 'MARK';
             $placeholders[$placeholder] = $matches[0];
 
             return $placeholder;
         }, $content);
+
+        return $result ?? throw new RuntimeException(preg_last_error_msg());
     }
 
     private function detectHtml(string $content): bool
@@ -530,7 +556,14 @@ class Migrator
         $analysis = $this->analyzeComment($commentId);
         $original = $comment->comment_content;
 
-        $converted = $this->convertMarkup($original, $analysis);
+        try {
+            $converted = $this->convertMarkup($original, $analysis);
+        } catch (RuntimeException $exception) {
+            return [
+                'success' => false,
+                'message' => "Failed to convert comment {$commentId}: " . $exception->getMessage(),
+            ];
+        }
 
         if ($dryRun) {
             return [
@@ -541,8 +574,12 @@ class Migrator
             ];
         }
 
-        // Backup original content. WordPress removes one level of slashes from everything it stores.
-        update_comment_meta($commentId, $this->commentBackupMetaKey, wp_slash($original));
+        if (!$this->addBackup('comment', $commentId, $this->commentBackupMetaKey, $original)) {
+            return [
+                'success' => false,
+                'message' => "Failed to back up comment {$commentId}. Its content was not changed.",
+            ];
+        }
 
         // Update comment
         $result = wp_update_comment([

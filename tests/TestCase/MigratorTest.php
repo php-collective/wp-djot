@@ -429,6 +429,43 @@ class MigratorTest extends TestCase
         $this->assertTrue($this->migrator->migrate(72)['success']);
     }
 
+    public function testMigrationStopsWithoutABackup(): void
+    {
+        global $wp_test_posts, $wp_test_comments, $wp_test_meta_error;
+        $this->createPost(60, '<p>One</p>');
+        $wp_test_comments[60] = (object)['comment_ID' => 60, 'comment_content' => '<p>One</p>'];
+
+        $wp_test_meta_error = true;
+        $post = $this->migrator->migrate(60);
+        $comment = $this->migrator->migrateComment(60);
+        $wp_test_meta_error = false;
+
+        $this->assertFalse($post['success']);
+        $this->assertFalse($comment['success']);
+        $this->assertSame('<p>One</p>', $wp_test_posts[60]->post_content);
+        $this->assertSame('<p>One</p>', $wp_test_comments[60]->comment_content);
+    }
+
+    public function testEmptyOriginalCountsAsBackup(): void
+    {
+        $this->createPost(61, '');
+
+        $this->assertTrue($this->migrator->migrate(61)['success']);
+        $this->assertFalse($this->migrator->migrate(61)['success']);
+        $this->assertTrue($this->migrator->rollback(61)['success']);
+    }
+
+    public function testLongLinesSurviveTheMixedConversion(): void
+    {
+        $sample = str_repeat('x', 1_100_000);
+        $this->createPost(62, "<p>**test**</p>\n\n```json\n" . $sample . "\n```");
+
+        $result = $this->migrator->migrate(62, true);
+
+        $this->assertTrue($result['success']);
+        $this->assertTrue("*test*\n\n```json\n" . $sample . "\n```" === trim($result['converted'] ?? ''));
+    }
+
     public function testMigrationAndRollbackKeepBackslashes(): void
     {
         global $wp_test_posts, $wp_test_comments;
@@ -503,6 +540,20 @@ class MigratorTest extends TestCase
                 "a\n\n> - b\n> - c\n>\n> d",
             ],
             'missing end tag' => ["<p>One\n\n- two", "One\n\n- two"],
+            'end of a tag inside an attribute' => ['<p title="A > B">Hello **there**!</p>', "{title=\"A > B\"}\nHello *there*!"],
+            'indented elements in a div' => [
+                "<div>\n    <p>One</p>\n\n    <p>**two**</p>\n</div>",
+                "One\n\n*two*",
+            ],
+            'comments' => [
+                "<p>**a**</p>\n\n<!-- editorial\n\nnote -->\n\n<!--more-->\n\nb `<!-- c -->`",
+                "*a*\n\n<!--more-->\n\nb `<!-- c -->`",
+            ],
+            'elements without a Djot form' => ["**news**\n\n<section><p>Detail</p></section>", "*news*\n\nDetail"],
+            'pipe in a table cell' => [
+                '<table><tr><th>**what** | `a|b` here</th><th>B</th></tr></table>',
+                "| *what* \\| `a|b` here | B |\n|---|---|",
+            ],
             'line break in a table' => ["| a<br>b | *c* |\n|---|---|\n| 1 | 2 |", "| a b | _c_ |\n|---|---|\n| 1 | 2 |"],
         ];
     }

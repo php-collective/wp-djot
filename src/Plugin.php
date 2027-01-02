@@ -265,18 +265,20 @@ class Plugin
         $name = preg_quote($tag, '#');
         $link = '\[' . $name . '\](?:\([^\s()]+\)|\{[^{}\n]+\})'
             . '(?!(?:[^\[]++|\[(?!/?' . $name . '[\s\]]))*+\[/' . $name . '\])';
-        // The label of an image becomes an attribute, which cannot hold the quotes of a shortcode
-        $image = '(?<!\\\\)(?:\\\\\\\\)*+!\[(?!/' . $name . '\])(?:[^\[\]\n]++|\[(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\])*+\][(\[]';
-        // The label of a reference link, if the post defines a reference with this name
-        $reference = preg_match('#^[ \t]*\[' . $name . '\]:#m', $content) === 1 ? '(?<=\])(?<!\[/' . $name . '\])\[' . $name . '\]' : '(*FAIL)';
         // Same length, so the offsets fit the content
         $searchable = $content;
-        foreach ([self::CODE_PATTERN, $link, $image, $reference] as $pattern) {
+        foreach ([self::CODE_PATTERN, $link] as $pattern) {
             $searchable = preg_replace_callback(
                 '#' . $pattern . '#ms',
                 static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
                 $searchable,
             ) ?? $searchable;
+        }
+        // The label of an image becomes an attribute, which cannot hold a shortcode with quotes, and a
+        // reference can have the same name. Djot then reads the whole post, shortcodes included.
+        $inLabel = '!\[(?!/' . $name . '\])(?:(?!\[' . $name . '[\s\]]|!\[)(?:[^\]\n]|\](?![(\[])))*+\[' . $name . '[\s\]]';
+        if (preg_match('#' . $inLabel . '|^[ \t]*\[' . $name . '\]:#m', $searchable) === 1) {
+            return $content;
         }
         preg_match_all('/' . get_shortcode_regex([$tag]) . '/s', $searchable, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 

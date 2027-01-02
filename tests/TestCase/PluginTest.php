@@ -206,42 +206,38 @@ class PluginTest extends TestCase
         $this->assertStringContainsString('<span class="k">w [djot]*x*[/djot]</span>', $html);
     }
 
-    public function testShortcodeInAnImageLabelIsNotRestored(): void
+    #[DataProvider('provideContentLeftToDjot')]
+    public function testShortcodesAreLeftToDjot(string $content): void
     {
         $plugin = $this->pluginWith([]);
 
-        $html = $plugin->restoreShortcodes($plugin->filterContent('![see [djot class="k"]*x*[/djot]](/img) [djot]*y*[/djot]'));
+        $html = $plugin->filterContent($content);
 
-        $this->assertMatchesRegularExpression('#<img alt="see \[djot class=[^"]+\]x\[/djot\]" src="/img">#', $html);
+        $this->assertSame(Converter::fromSettings()->convertArticle($content), $html);
+        $this->assertSame($html, $plugin->restoreShortcodes($html));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function provideContentLeftToDjot(): array
+    {
+        return [
+            'image label' => ['![see [djot class="k"]*x*[/djot]](/img)'],
+            'image label that starts with it' => ['![[djot]*x*[/djot]](/img)'],
+            'link in an image label' => ['![a \![see [djot class="k"]*x*[/djot]](/a)](/img)'],
+            'reference with the same name' => ["[go][djot] and [djot]*x*[/djot]\n\n[djot]: /docs"],
+        ];
+    }
+
+    public function testShortcodeNextToAnImage(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("![a](/i) [djot]*x*[/djot] [djot]Look![/djot][1](/docs)\n\n`![ [djot]` [djot]*y*[/djot]"));
+
+        $this->assertStringContainsString('<img alt="a" src="/i"> [djot]*x*[/djot] [djot]Look![/djot]<a href="/docs">1</a>', $html);
         $this->assertStringContainsString('[djot]*y*[/djot]', $html);
-    }
-
-    public function testExclamationMarkBeforeABracketIsNotAlwaysAnImage(): void
-    {
-        $plugin = $this->pluginWith([]);
-
-        $html = $plugin->restoreShortcodes($plugin->filterContent("[djot]Look![/djot][1](/docs)\n\n\\![see [djot]*x*[/djot]](/a)"));
-
-        $this->assertStringContainsString('[djot]Look![/djot]<a href="/docs">1</a>', $html);
-        $this->assertStringContainsString('!<a href="/a">see [djot]*x*[/djot]</a>', $html);
-    }
-
-    public function testReferenceNamedLikeTheShortcode(): void
-    {
-        $plugin = $this->pluginWith([]);
-
-        $html = $plugin->restoreShortcodes($plugin->filterContent("[go][djot] and [djot]*x*[/djot][djot]*y*[/djot]\n\n[djot]: /docs"));
-
-        $this->assertStringContainsString('<a href="/docs">go</a> and [djot]*x*[/djot][djot]*y*[/djot]', $html);
-    }
-
-    public function testShortcodeInALinkInAnImageLabelIsNotRestored(): void
-    {
-        $plugin = $this->pluginWith([]);
-
-        $html = $plugin->restoreShortcodes($plugin->filterContent('![a \![see [djot class="k"]*x*[/djot]](/a)](/img)'));
-
-        $this->assertStringNotContainsString('class="k"', $html);
     }
 
     public function testLinkNamedLikeTheShortcodeStaysALink(): void

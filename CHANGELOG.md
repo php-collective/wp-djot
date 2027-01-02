@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Migrating HTML keeps `<!--more-->` and `<!--nextpage-->`. Before, posts lost
+  their "Read more" and page breaks.
+- Automatic excerpts end at `<!--more Custom text-->` and at a page break.
+- "Strikethrough" in the block toolbar, Ctrl+Shift+X and the Markdown import
+  write `{-text-}`. Before, they could write `{~text~}`, which is subscript.
+  Existing posts are not changed.
 - The block sidebar no longer offers "Visual" when the visual editor is disabled in the settings. The button opened an empty editor.
 - A `[djot]` shortcode in a post that is converted as a whole renders its
   content once. Before, readers saw HTML tags such as `<strong>` as text.
@@ -30,6 +36,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Uninstalling on a network removes the settings of every site, not only of the
   first 100.
 - Browsers load the current Mermaid file after an update.
+- `wp djot migrate` and `wp djot migrate-comments` refuse content that was
+  already migrated, also with `--force`. Before, a second run replaced the
+  backup with the converted text, so a rollback could not restore the original.
+- Migration and rollback keep backslashes.
+- Migrating content that mixes HTML and Markdown keeps its lists, headings and
+  formatting. Before, the Markdown part came out as escaped text on one line.
+- Migrating posts with many shortcodes is much faster.
+- Saving a post from Visual mode keeps what was typed. Before, a change only
+  reached the post after switching to Write or Preview. Opening Visual mode
+  without an edit no longer rewrites the source.
+- Visual mode saves edited code blocks, and formatting that leaves the text
+  unchanged, such as bold.
+- Visual mode keeps table headers, column alignment and merged cells. Since
+  1.5.19 a round trip turned the header into an ordinary row.
+- Several Djot blocks in one post can be open in Visual mode at the same time.
 
 ## [1.5.19] - 2026-12-31
 

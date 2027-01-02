@@ -259,8 +259,11 @@ class Converter
                 parser: new LegacyBlockParser(true, $strict, $this->markdownMode, $roundTripMode),
             );
 
-            // Convert tabs to 4 spaces in code blocks for consistent display
-            $converter->getHtmlRenderer()->setCodeBlockTabWidth(4);
+            // Convert tabs to 4 spaces in code blocks for consistent display.
+            // Not for the visual editor, which would save the spaces.
+            if (!$roundTripMode) {
+                $converter->getHtmlRenderer()->setCodeBlockTabWidth(4);
+            }
 
             // Fold auto-generated heading ids to ASCII (Über -> Uber, Привет -> Privet).
             // djot 0.1.29 changed the default slugger to preserve non-ASCII characters;

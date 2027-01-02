@@ -48,7 +48,7 @@ class MixedContentConverter
      *
      * @var string
      */
-    private const CODE = '^(?:(?<top> ?)(?! )|(?<quote>[ \t]*>)?[ \t>]*(?<item>' . self::LIST_ITEM . '[ \t]+)?)'
+    private const CODE = '^(?<quote>[ \t]*>)?(?<indent>[ \t>]*)(?<item>' . self::LIST_ITEM . '[ \t]+)?'
         . '(?<fence>(?<mark>[`~])\g{mark}{2,})(?!(?<=`)[^\n]*`)[^\n]*+\n'
         . '(?:(?!' . self::FENCE_END . ')(?(<quote>)(?=[ \t]*>))(?(<item>)(?=[ \t>]|$))[^\n]*+(?:\n|\z))*+(?:' . self::FENCE_END . ')?+'
         . '|(?<!`)(?<ticks>`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\g{ticks}(?!`))`++)*+\g{ticks}(?!`)';
@@ -56,7 +56,7 @@ class MixedContentConverter
     /**
      * @var string
      */
-    private const FENCE_END = '(?(<top>) {0,3}|[ \t>]*)\g{fence}\g{mark}*+[ \t]*$';
+    private const FENCE_END = '(?(<quote>)[ \t>]*|(?: {0,3}|\g{indent}(?(<item>)[ \t]{0,6}| {0,3})))\g{fence}\g{mark}*+[ \t]*$';
 
     /**
      * A comment outside code that WordPress does not read.
@@ -190,7 +190,7 @@ class MixedContentConverter
                     $literals[$end] = '-->';
                     $kept[$mark] = $start . substr($comment, 4, -3) . $end;
                 }
-            } elseif ($this->canStartInside(substr($marked, $offset, $position - $offset), $comment)) {
+            } elseif ($this->splitsLiteral($comment) || $this->canStartInside(substr($marked, $offset, $position - $offset), $comment)) {
                 throw new UncertainContentException(strtr(strtr(substr($marked, $position), $comments), $literals));
             }
             $offset = $position + strlen($mark);
@@ -254,13 +254,28 @@ class MixedContentConverter
         }
         if (str_contains($inner, '`')) {
             $line = substr($before, (int)strrpos("\n" . $before, "\n"));
-            if (str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
+            if (str_contains($line . $inner, '\\`') || str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
                 return true;
             }
         }
         $tag = (string)strrchr($before, '<');
 
         return preg_match('/^<[a-z][^"\']*=\s*["\']/i', $tag) === 1 && preg_match('/^<[a-z]' . self::TAG_REST . '/i', $tag) !== 1;
+    }
+
+    /**
+     * Whether a comment contains only one of two comment tags found in code.
+     */
+    private function splitsLiteral(string $comment): bool
+    {
+        preg_match_all('/' . self::MARK . '[0-9a-f]{12}P\d+[LR]\d+E/', $comment, $matches);
+        foreach ($matches[0] as $mark) {
+            if (!str_contains($comment, strtr($mark, 'LR', 'RL'))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function removeCode(string $text): string

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- "Strikethrough" in the block toolbar, Ctrl+Shift+X and the Markdown import
+  write `{-text-}`. Before, they could write `{~text~}`, which is subscript.
+  Existing posts are not changed.
 - The block sidebar no longer offers "Visual" when the visual editor is disabled in the settings. The button opened an empty editor.
 
 ## [1.5.19] - 2026-12-31

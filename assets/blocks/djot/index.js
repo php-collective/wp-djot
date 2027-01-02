@@ -579,7 +579,7 @@
                 if ( visualEditor ) {
                     visualEditor.commands.strikethrough();
                 } else {
-                    insertMarkup( '{~', '~}' );
+                    insertMarkup( '{-', '-}' );
                 }
             }
             function onSpan() {
@@ -1170,8 +1170,8 @@
                 result = result.replace( /%%DJOTBOLD%%/g, '*' );
                 result = result.replace( /%%DJOTBOLDEND%%/g, '*' );
 
-                // Strikethrough: ~~text~~ → {~text~}
-                result = result.replace( /~~([^~]+)~~/g, '{~$1~}' );
+                // Strikethrough: ~~text~~ → {-text-}
+                result = result.replace( /~~([^~]+)~~/g, '{-$1-}' );
 
                 // Highlight: ==text== → {=text=}
                 result = result.replace( /==([^=]+)==/g, '{=$1=}' );
@@ -1942,7 +1942,7 @@
                         } ),
                         wp.element.createElement( ToolbarButton, {
                             icon: icons.strikethrough,
-                            label: __( 'Strikethrough ({~text~})', 'djot-markup' ),
+                            label: __( 'Strikethrough ({-text-})', 'djot-markup' ),
                             onClick: onStrikethrough,
                         } )
                     ),
@@ -2331,7 +2331,7 @@
                     ),
                     importType === 'markdown' && wp.element.createElement( 'p', { style: { marginTop: '12px', fontSize: '12px', color: '#666' } },
                         // translators: Translate only the leading "Converts:" label. The Markdown/Djot syntax tokens (e.g. **bold**, _italic_, {=highlight=}) and the → arrows must stay unchanged.
-                        __( 'Converts: **bold** → *bold*, *italic* → _italic_, ~~strike~~ → {~strike~}, ==highlight== → {=highlight=}', 'djot-markup' )
+                        __( 'Converts: **bold** → *bold*, *italic* → _italic_, ~~strike~~ → {-strike-}, ==highlight== → {=highlight=}', 'djot-markup' )
                     ),
                     wp.element.createElement(
                         'div',

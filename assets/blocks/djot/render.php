@@ -15,9 +15,9 @@ if (!defined('ABSPATH')) {
 
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Variables are local to block render context
 
-$content = $attributes['content'] ?? '';
+$content = (string)($attributes['content'] ?? '');
 
-if (!$content) {
+if ($content === '') {
     return;
 }
 

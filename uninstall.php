@@ -22,7 +22,7 @@ delete_option('wpdjot_settings');
 
 // For multisite, delete options from all sites
 if (is_multisite()) {
-    $sites = get_sites(['fields' => 'ids']);
+    $sites = get_sites(['fields' => 'ids', 'number' => 0]);
     foreach ($sites as $siteId) {
         switch_to_blog($siteId);
         delete_option('wpdjot_settings');

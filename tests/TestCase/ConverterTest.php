@@ -8,6 +8,7 @@ use Djot\DjotConverter;
 use Djot\Event\RenderEvent;
 use Djot\Node\Inline\Text;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use WpDjot\Converter;
 use WpDjot\Parser\LegacyBlockParser;
@@ -1011,5 +1012,52 @@ DJOT;
             $event->setHtml($content);
             $event->preventDefault();
         });
+    }
+
+    public function testPostTypeFilterAppliesToAReusedConverter(): void
+    {
+        wp_test_reset_filters();
+        add_filter('wpdjot_converter_page', static fn (DjotConverter $converter) => $converter->addOutputTransformer(static fn (string $html): string => 'PAGE' . $html));
+        $converter = new Converter(safeMode: false);
+
+        try {
+            $GLOBALS['post'] = (object)['post_type' => 'post'];
+            $this->assertStringNotContainsString('PAGE', $converter->convertArticle('a'));
+            $GLOBALS['post'] = (object)['post_type' => 'page'];
+            $this->assertStringContainsString('PAGE', $converter->convertArticle('a'));
+        } finally {
+            unset($GLOBALS['post']);
+            wp_test_reset_filters();
+        }
+    }
+
+    public function testMarkdownModeShowsLineBreaks(): void
+    {
+        $converter = new Converter(safeMode: false, markdownMode: true);
+        $this->assertStringContainsString("One<br>\nTwo", $converter->convertArticle("One\nTwo"));
+        $this->assertStringContainsString("One<br>\nTwo", $converter->convertComment("One\nTwo"));
+        $this->assertStringNotContainsString('<br>', $converter->convertExcerpt("One\nTwo"));
+
+        $converter = new Converter(safeMode: false, markdownMode: true, postSoftBreak: 'space');
+        $this->assertStringContainsString('One Two', $converter->convertArticle("One\nTwo"));
+    }
+
+    public function testAllowedHtmlKeepsTheAttributesOfWordPress(): void
+    {
+        $allowed = Converter::getAllowedHtml();
+
+        $this->assertTrue($allowed['ul']['id'] ?? false);
+        $this->assertTrue($allowed['ul']['class'] ?? false);
+        $this->assertTrue($allowed['pre']['id'] ?? false);
+    }
+
+    #[RunInSeparateProcess]
+    public function testRawHtmlIsEscapedWhenWordPressForbidsIt(): void
+    {
+        define('DISALLOW_UNFILTERED_HTML', true);
+        $GLOBALS['wp_test_options']['wpdjot_settings'] = ['post_profile' => 'full'];
+        $raw = "``` =html\n<b>x</b>\n```";
+
+        $this->assertStringContainsString('&lt;b&gt;', Converter::fromSettings()->convertArticle($raw));
     }
 }

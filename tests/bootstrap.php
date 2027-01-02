@@ -29,11 +29,11 @@ if (!function_exists('get_locale')) {
 }
 
 if (!function_exists('get_post')) {
-    function get_post(int $postId): ?object
+    function get_post(int|object|null $post = null): ?object
     {
         global $wp_test_posts;
 
-        return $wp_test_posts[$postId] ?? null;
+        return is_int($post) ? ($wp_test_posts[$post] ?? null) : ($post ?? $GLOBALS['post'] ?? null);
     }
 }
 
@@ -207,6 +207,11 @@ if (!function_exists('add_action')) {
 if (!function_exists('apply_filters')) {
     function apply_filters(string $hook, mixed $value, mixed ...$args): mixed
     {
+        // Only the converter hooks, the others keep their default in these tests
+        foreach (str_starts_with($hook, 'wpdjot_converter') ? wp_test_callbacks($hook) : [] as $callback) {
+            $value = $callback($value, ...$args);
+        }
+
         return $value;
     }
 }
@@ -240,6 +245,13 @@ if (!function_exists('esc_html')) {
     }
 }
 
+if (!function_exists('esc_attr')) {
+    function esc_attr(string $text): string
+    {
+        return esc_html($text);
+    }
+}
+
 if (!function_exists('is_feed')) {
     function is_feed(): bool
     {
@@ -263,6 +275,150 @@ if (!function_exists('wp_strip_all_tags')) {
         $text = strip_tags($text);
 
         return trim($text);
+    }
+}
+
+if (!function_exists('get_post_type')) {
+    function get_post_type(): string|false
+    {
+        return $GLOBALS['post']->post_type ?? false;
+    }
+}
+
+if (!function_exists('is_singular')) {
+    function is_singular(): bool
+    {
+        return true;
+    }
+}
+
+if (!function_exists('post_password_required')) {
+    function post_password_required(): bool
+    {
+        return false;
+    }
+}
+
+if (!function_exists('get_shortcode_regex')) {
+    /**
+     * @param array<string> $tagnames
+     */
+    function get_shortcode_regex(array $tagnames): string
+    {
+        $tags = implode('|', array_map('preg_quote', $tagnames));
+
+        return '\\[(\\[?)(' . $tags . ')(?![\\w-])([^\\]]*?)(?:(\\/)\\]|\\](?:([^\\[]*+(?:\\[(?!\\/\\2\\])[^\\[]*+)*+)\\[\\/\\2\\])?)(\\]?)';
+    }
+}
+
+if (!function_exists('wp_kses_allowed_html')) {
+    function wp_kses_allowed_html(string $context): array
+    {
+        return [
+            'ul' => ['type' => true, 'class' => true, 'id' => true],
+            'pre' => ['width' => true, 'class' => true, 'id' => true],
+        ];
+    }
+}
+
+if (!function_exists('wp_kses')) {
+    function wp_kses(string $content, array|string $allowed): string
+    {
+        return $allowed === 'pre_comment_content' ? strip_tags($content, '<a><code><em><strong>') : $content;
+    }
+}
+
+if (!function_exists('get_block_wrapper_attributes')) {
+    function get_block_wrapper_attributes(array $attributes): string
+    {
+        return 'class="' . $attributes['class'] . '"';
+    }
+}
+
+if (!function_exists('wptexturize')) {
+    function wptexturize(string $text): string
+    {
+        return $text;
+    }
+}
+
+if (!function_exists('wpautop')) {
+    function wpautop(string $text): string
+    {
+        return '<p>' . trim($text) . '</p>';
+    }
+}
+
+if (!function_exists('current_user_can')) {
+    function current_user_can(string $capability): bool
+    {
+        return true;
+    }
+}
+
+if (!function_exists('is_multisite')) {
+    function is_multisite(): bool
+    {
+        return isset($GLOBALS['wp_test_sites']);
+    }
+}
+
+if (!function_exists('get_sites')) {
+    /**
+     * @param array<string, mixed> $args
+     *
+     * @return array<int>
+     */
+    function get_sites(array $args): array
+    {
+        return array_slice(array_keys($GLOBALS['wp_test_sites']), 0, ($args['number'] ?? 100) ?: null);
+    }
+}
+
+if (!function_exists('switch_to_blog')) {
+    function switch_to_blog(int $id): void
+    {
+        $GLOBALS['wp_test_site'] = $id;
+    }
+}
+
+if (!function_exists('restore_current_blog')) {
+    function restore_current_blog(): void
+    {
+        $GLOBALS['wp_test_site'] = 1;
+    }
+}
+
+if (!function_exists('delete_option')) {
+    function delete_option(string $key): void
+    {
+        unset($GLOBALS['wp_test_sites'][$GLOBALS['wp_test_site'] ?? 1]);
+    }
+}
+
+if (!class_exists('WP_REST_Request')) {
+    class WP_REST_Request
+    {
+        /**
+         * @param array<string, mixed> $params
+         */
+        public function __construct(private array $params)
+        {
+        }
+
+        public function get_param(string $key): mixed
+        {
+            return $this->params[$key] ?? null;
+        }
+    }
+}
+
+if (!class_exists('WP_REST_Response')) {
+    class WP_REST_Response
+    {
+        public function __construct(public mixed $data, public int $status = 200)
+        {
+        }
     }
 }
 

@@ -23,6 +23,23 @@ use WpDjot\Shortcodes\DjotShortcode;
  */
 class Plugin
 {
+    /**
+     * A code block or code span, for the modifiers "ms". Uses the groups 1 and 2.
+     *
+     * @var string
+     */
+    private const CODE_PATTERN = '^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
+        . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
+
+    /**
+     * Shortcodes of the content being converted, by placeholder.
+     *
+     * @var array<string, string>
+     */
+    private array $shortcodes = [];
+
+    private int $shortcodeCount = 0;
+
     private Converter $converter;
 
     private Settings $settings;
@@ -185,13 +202,15 @@ class Plugin
     {
         if ($this->options['enable_posts'] || $this->options['enable_pages']) {
             add_filter('the_content', [$this, 'filterContent'], 5);
+            // After wpautop, before WordPress runs the shortcodes at 11
+            add_filter('the_content', [$this, 'restoreShortcodes'], 10);
         }
 
         // The block renders through its own callback whatever the content
         // options say, so its excerpt has to as well: core drops a dynamic
         // block and leaves the excerpt empty. filterExcerpt() bails out on a
         // post this plugin does not own.
-        add_filter('get_the_excerpt', [$this, 'filterExcerpt'], 5);
+        add_filter('get_the_excerpt', [$this, 'filterExcerpt'], 5, 2);
 
         if ($this->options['enable_comments']) {
             add_filter('comment_text', [$this, 'filterComment'], 5);
@@ -209,7 +228,7 @@ class Plugin
         }
 
         // WordPress puts this anchor in place of <!--more-->. Djot would print it as text.
-        $content = (string)preg_replace('#<span id="more-\d+"></span>#', '', $content);
+        $content = preg_replace('#(?:' . self::CODE_PATTERN . ')(*SKIP)(*FAIL)|<span id="more-\d+"></span>#ms', '', $content) ?? $content;
 
         // Skip if content contains rendered Djot blocks (already processed by Gutenberg)
         if (str_contains($content, 'wpdjot-block-rendered')) {
@@ -224,7 +243,7 @@ class Plugin
 
         // Process full content as Djot using configured post profile
         if ($this->options['process_full_content']) {
-            return $this->converter->convertArticle($content);
+            return $this->converter->convertArticle($this->protectShortcodes($content));
         }
 
         // Only process {djot}...{/djot} blocks
@@ -232,14 +251,100 @@ class Plugin
     }
 
     /**
+     * Replace each Djot shortcode outside code with a placeholder. Its body is Djot too, and the
+     * handler would convert the HTML of this pass once more.
+     */
+    private function protectShortcodes(string $content): string
+    {
+        $tag = $this->shortcodeTag();
+        if (!str_contains($content, '[' . $tag)) {
+            return $content;
+        }
+
+        // Same length, so the offsets fit the content
+        $searchable = preg_replace_callback(
+            '#' . self::CODE_PATTERN . '#ms',
+            static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
+            $content,
+        ) ?? $content;
+        preg_match_all('/' . get_shortcode_regex([$tag]) . '/s', $searchable, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+
+        $key = 'WPDJOTSHORTCODE' . substr(md5($content), 0, 12) . 'N';
+        $result = '';
+        $cursor = 0;
+        foreach ($matches as $match) {
+            [$text, $offset] = $match[0];
+            // [[djot]] is an escaped shortcode, and the text of a heading becomes its id
+            $lineBreak = strrpos($content, "\n", $offset - strlen($content));
+            $lineStart = $lineBreak === false ? 0 : $lineBreak + 1;
+            if (str_starts_with($text, '[[') || preg_match('/\G[ \t>]*#{1,6}[ \t]/', $content, $heading, 0, $lineStart)) {
+                continue;
+            }
+            $placeholder = $key . $this->shortcodeCount++ . 'MARK';
+            $this->shortcodes[$placeholder] = substr($content, $offset, strlen($text));
+            $result .= substr($content, $cursor, $offset - $cursor) . $placeholder;
+            $cursor = $offset + strlen($text);
+        }
+
+        return $result . substr($content, $cursor);
+    }
+
+    /**
+     * Put the shortcodes back for WordPress to run them.
+     */
+    public function restoreShortcodes(string $content): string
+    {
+        if ($this->shortcodes === [] || !str_contains($content, 'WPDJOTSHORTCODE')) {
+            return $content;
+        }
+
+        // The filter can run nested, so take only the shortcodes of this content
+        return preg_replace_callback(
+            '#<p>(WPDJOTSHORTCODE\w+?MARK)</p>|WPDJOTSHORTCODE\w+?MARK#',
+            function (array $matches): string {
+                $placeholder = $matches[1] ?? $matches[0];
+                $shortcode = $this->shortcodes[$placeholder] ?? $matches[0];
+                unset($this->shortcodes[$placeholder]);
+
+                return $shortcode;
+            },
+            $content,
+        ) ?? $content;
+    }
+
+    /**
+     * The registered tag: DjotShortcode::register() falls back to the default when the setting is blank.
+     */
+    private function shortcodeTag(): string
+    {
+        $tag = (string)$this->options['shortcode_tag'];
+
+        return $tag !== '' ? $tag : 'djot';
+    }
+
+    /**
      * Filter excerpt for archive pages.
      *
      * Renders Djot content and extracts plain text for excerpts.
+     *
+     * @param string $excerpt
+     * @param \WP_Post|int|null $post The post of the excerpt, which can differ from the current one
      */
-    public function filterExcerpt(string $excerpt): string
+    public function filterExcerpt(string $excerpt, mixed $post = null): string
     {
+        $post = get_post($post);
+        $isEnabled = match ($post->post_type ?? null) {
+            'post' => (bool)$this->options['enable_posts'],
+            'page' => (bool)$this->options['enable_pages'],
+            default => $this->options['enable_posts'] || $this->options['enable_pages'],
+        };
+
         // If there's already a manual excerpt, use it
-        if ($excerpt) {
+        if ($excerpt !== '') {
+            if (!$isEnabled) {
+                return $excerpt;
+            }
+
             // Still process it as Djot in case it contains markup
             $html = $this->converter->convertExcerpt($excerpt);
 
@@ -248,7 +353,6 @@ class Plugin
         }
 
         // Get the post content and generate excerpt from it
-        $post = get_post();
         if (!$post) {
             return $excerpt;
         }
@@ -256,7 +360,7 @@ class Plugin
         // With the content filters off this runs only to rescue a block
         // excerpt; anything else is not this plugin's to rewrite.
         if (
-            !$this->options['enable_posts'] && !$this->options['enable_pages']
+            !$isEnabled
             && !has_block('wpdjot/djot', $post) && !has_block('wp-djot/djot', $post)
         ) {
             return $excerpt;
@@ -298,27 +402,12 @@ class Plugin
      */
     private function extractDjotContent(string $content): string
     {
-        // Check for wpdjot/djot Gutenberg blocks (supports both old wp-djot/djot and new wpdjot/djot)
-        if (preg_match_all('/<!-- wp:(?:wp-djot|wpdjot)\/djot \{["\']content["\']:["\'](.+?)["\']\} \/-->/s', $content, $matches)) {
-            $djotParts = [];
-            foreach ($matches[1] as $match) {
-                // Decode JSON-encoded content
-                $decoded = json_decode('"' . $match . '"');
-                if ($decoded !== null) {
-                    $djotParts[] = $decoded;
-                }
-            }
-            if ($djotParts) {
-                return implode("\n\n", $djotParts);
-            }
-        }
-
-        // Check for JSON attribute format (content may have complex escaping)
+        // The attributes cannot contain the end of the comment, WordPress escapes it there
         if (preg_match_all('/<!-- wp:(?:wp-djot|wpdjot)\/djot (\{.+?\}) \/-->/s', $content, $matches)) {
             $djotParts = [];
-            foreach ($matches[1] as $jsonStr) {
-                $data = json_decode($jsonStr, true);
-                if ($data && isset($data['content'])) {
+            foreach ($matches[1] as $json) {
+                $data = json_decode($json, true);
+                if (is_string($data['content'] ?? null)) {
                     $djotParts[] = $data['content'];
                 }
             }
@@ -360,18 +449,7 @@ class Plugin
      */
     private function processContent(string $content, bool $isComment): string
     {
-        // Check for {djot}...{/djot} blocks
-        $pattern = '/\{djot\}(.*?)\{\/djot\}/s';
-
-        return (string)preg_replace_callback($pattern, function (array $matches) use ($isComment): string {
-            $djotContent = $matches[1];
-
-            if ($isComment) {
-                return $this->converter->convertComment($djotContent);
-            }
-
-            return $this->converter->convertArticle($djotContent);
-        }, $content);
+        return $this->converter->convertRegions($content, $isComment);
     }
 
     /**
@@ -451,7 +529,7 @@ class Plugin
      * and hotfixes that do not bump the plugin version still invalidate CDN
      * and browser caches. Falls back to the plugin version.
      */
-    private function assetVersion(string $relative): string
+    public static function assetVersion(string $relative): string
     {
         $mtime = @filemtime(WPDJOT_PLUGIN_DIR . $relative);
 
@@ -491,13 +569,7 @@ class Plugin
         // do_blocks()/do_shortcode() on the_content, so they also render on
         // archive/home listings that show full post content - not only singular
         // views. Scan the whole queried loop for them.
-        // Match DjotShortcode::register(), which falls back to the default tag
-        // when the configured one is blank; otherwise a blank setting would
-        // register [djot] but skip its detection here and drop the stylesheet.
-        $tag = (string)$this->options['shortcode_tag'];
-        if ($tag === '') {
-            $tag = 'djot';
-        }
+        $tag = $this->shortcodeTag();
         foreach ($this->queriedPosts() as $post) {
             if (
                 has_block('wpdjot/djot', $post)
@@ -586,7 +658,7 @@ class Plugin
                 'djot-markup',
                 WPDJOT_PLUGIN_URL . 'assets/css/djot.css',
                 [],
-                $this->assetVersion('assets/css/djot.css'),
+                self::assetVersion('assets/css/djot.css'),
             );
         }
 
@@ -596,7 +668,7 @@ class Plugin
             'wpdjot-code-blocks',
             WPDJOT_PLUGIN_URL . 'assets/js/code-blocks.js',
             [],
-            $this->assetVersion('assets/js/code-blocks.js'),
+            self::assetVersion('assets/js/code-blocks.js'),
             ['in_footer' => true, 'strategy' => 'defer'],
         );
 
@@ -625,7 +697,7 @@ class Plugin
                 'mermaid',
                 WPDJOT_PLUGIN_URL . 'assets/js/vendor/mermaid.min.js',
                 [],
-                '11.15.0',
+                self::assetVersion('assets/js/vendor/mermaid.min.js'),
                 ['in_footer' => true, 'strategy' => 'defer'],
             );
 

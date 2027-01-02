@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace WpDjot\Test\TestCase;
 
 use PHPUnit\Framework\TestCase;
+use WP_REST_Request;
+use WpDjot\Blocks\DjotBlock;
+use WpDjot\Converter;
 use WpDjot\Plugin;
 
 /**
@@ -24,6 +27,23 @@ class PluginTest extends TestCase
         wp_test_reset_filters();
         $GLOBALS['wp_test_options'] = [];
         $GLOBALS['wp_test_posts'] = [];
+        $GLOBALS['post'] = self::post('First article');
+    }
+
+    protected function tearDown(): void
+    {
+        unset($GLOBALS['post']);
+        parent::tearDown();
+    }
+
+    private static function post(string $content, string $type = 'post'): object
+    {
+        return (object)['ID' => 1, 'post_type' => $type, 'post_content' => $content];
+    }
+
+    private static function inner(string $html): string
+    {
+        return trim((string)preg_replace('#^<div class="djot-content">(.*)</div>$#s', '$1', trim($html)));
     }
 
     /**
@@ -83,5 +103,115 @@ class PluginTest extends TestCase
         }
 
         $this->assertFalse($registered, 'the content filter is what the options are for');
+    }
+
+    public function testExcerptUsesTheRequestedPost(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $this->assertSame('Second article', $plugin->filterExcerpt('', self::post('Second article')));
+        $this->assertSame('First article', $plugin->filterExcerpt(''));
+    }
+
+    public function testManualExcerptStaysWhenThePostTypeIsNotConverted(): void
+    {
+        $excerpt = '<p>Price *includes* tax</p>';
+
+        $off = $this->pluginWith(['enable_posts' => false, 'enable_pages' => false]);
+        $this->assertSame($excerpt, $off->filterExcerpt($excerpt, self::post('x')));
+
+        $posts = $this->pluginWith(['enable_posts' => true, 'enable_pages' => false]);
+        $this->assertSame($excerpt, $posts->filterExcerpt($excerpt, self::post('x', 'page')));
+        $this->assertSame('Price includes tax', trim($posts->filterExcerpt('Price *includes* tax', self::post('x'))));
+    }
+
+    public function testExcerptReadsBlocksWithFurtherAttributes(): void
+    {
+        $content = '<!-- wp:wpdjot/djot {"content":"First"} /-->' . "\n"
+            . '<!-- wp:wpdjot/djot {"content":"Second {.x}","align":"wide","style":{"color":{}}} /-->' . "\n"
+            . '<!-- wp:wp-djot/djot {"align":"wide","content":"Third"} /-->';
+
+        $excerpt = $this->pluginWith([])->filterExcerpt('', self::post($content));
+
+        $this->assertMatchesRegularExpression('/^First\s+Second\s.*Third$/s', $excerpt);
+    }
+
+    public function testReadMoreAnchorStaysInCode(): void
+    {
+        $anchor = '<span id="more-42"></span>';
+
+        $html = $this->pluginWith([])->filterContent("~~~\n{$anchor}\n~~~\n\n`{$anchor}`\n\na\n\n{$anchor}\n\nb");
+
+        $this->assertSame(2, substr_count(html_entity_decode($html), $anchor));
+        $this->assertStringContainsString("<p>a</p>\n<p>b</p>", $html);
+    }
+
+    public function testDjotShortcodeIsLeftToItsHandler(): void
+    {
+        $plugin = $this->pluginWith([]);
+        $shortcode = "[djot class=\"k\"]\n# H\n\n- *a*\n[/djot]";
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("*x*\n\n{$shortcode}\n\ny [djot]*z*[/djot]"));
+
+        $this->assertSame("<p><strong>x</strong></p>\n{$shortcode}\n<p>y [djot]*z*[/djot]</p>", self::inner($html));
+    }
+
+    public function testShortcodesOfNestedContentAreKeptApart(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $outer = $plugin->filterContent('[djot]*a*[/djot]');
+        $inner = $plugin->filterContent('[djot]*b*[/djot]');
+
+        $this->assertSame('[djot]*b*[/djot]', self::inner($plugin->restoreShortcodes($inner)));
+        $this->assertSame('[djot]*a*[/djot]', self::inner($plugin->restoreShortcodes($outer)));
+    }
+
+    public function testShortcodeInHeadingOrCodeGetsNoPlaceholder(): void
+    {
+        $html = $this->pluginWith([])->filterContent("# a [djot]b[/djot]\n\n`[djot]c[/djot]`\n\n[[djot]d[/djot]]");
+
+        $this->assertStringNotContainsString('WPDJOTSHORTCODE', $html);
+    }
+
+    public function testBlockRendersZero(): void
+    {
+        $attributes = ['content' => '0'];
+        $block = new DjotBlock(Converter::fromSettings());
+
+        ob_start();
+        include dirname(__DIR__, 2) . '/assets/blocks/djot/render.php';
+        $html = (string)ob_get_clean();
+
+        $this->assertStringContainsString('<p>0</p>', $html);
+        $this->assertStringContainsString('<p>0</p>', $block->renderLegacyBlock($attributes));
+        $this->assertStringContainsString('<p>0</p>', $block->renderPreview(new WP_REST_Request($attributes))->data['html']);
+    }
+
+    public function testCommentPreviewFollowsTheFullCommentSetting(): void
+    {
+        $request = new WP_REST_Request(['content' => 'I *agree*<script>x</script> {djot}*b*{/djot}']);
+
+        $GLOBALS['wp_test_options']['wpdjot_settings'] = ['process_full_comments' => false];
+        $html = (new DjotBlock(Converter::fromSettings()))->renderCommentPreview($request)->data['html'];
+        $this->assertStringContainsString('I *agree*', $html);
+        $this->assertStringContainsString('<strong>b</strong>', $html);
+        $this->assertStringNotContainsString('<script>', $html);
+
+        $GLOBALS['wp_test_options']['wpdjot_settings'] = [];
+        $html = (new DjotBlock(Converter::fromSettings()))->renderCommentPreview($request)->data['html'];
+        $this->assertStringContainsString('<strong>agree</strong>', $html);
+    }
+
+    public function testUninstallReachesEverySite(): void
+    {
+        $GLOBALS['wp_test_sites'] = array_fill_keys(range(1, 102), true);
+        if (!defined('WP_UNINSTALL_PLUGIN')) {
+            define('WP_UNINSTALL_PLUGIN', true);
+        }
+
+        include dirname(__DIR__, 2) . '/uninstall.php';
+
+        $this->assertSame([], $GLOBALS['wp_test_sites']);
     }
 }

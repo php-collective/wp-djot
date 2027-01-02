@@ -2,16 +2,17 @@
 
 declare(strict_types=1);
 
-namespace WpDjot\Test\TestCase\Migration;
+namespace WpDjot\Test\TestCase;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WpDjot\Migration\Migrator;
+use WpDjot\Plugin;
 
 /**
  * WordPress reads some comments from the stored content, so a migration has to keep them.
  */
-class WordPressHtmlToDjotTest extends TestCase
+class MigrationMarkersTest extends TestCase
 {
     #[DataProvider('provideContent')]
     public function testMigrationKeepsWordPressMarkers(string $content, string $expected): void
@@ -22,6 +23,42 @@ class WordPressHtmlToDjotTest extends TestCase
         $result = (new Migrator())->migrate(5, true);
 
         $this->assertSame($expected, trim($result['converted'] ?? ''));
+    }
+
+    public function testReaderCommentsHaveNoMarkers(): void
+    {
+        $GLOBALS['wp_test_comments'] = [5 => (object)['comment_ID' => 5, 'comment_content' => '<p>a<!--more-->b</p>']];
+
+        $this->assertSame('ab', trim((new Migrator())->migrateComment(5, true)['converted'] ?? ''));
+    }
+
+    #[DataProvider('provideExcerpts')]
+    public function testExcerptEndsAtTheFirstMarker(string $content, string $expected): void
+    {
+        $GLOBALS['wp_test_options'] = [];
+        $GLOBALS['post'] = (object)['ID' => 1, 'post_type' => 'post', 'post_content' => $content];
+        try {
+            $plugin = new Plugin();
+            $plugin->init();
+            $excerpt = $plugin->filterExcerpt('');
+        } finally {
+            unset($GLOBALS['post']);
+        }
+
+        $this->assertSame($expected, trim($excerpt));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function provideExcerpts(): array
+    {
+        return [
+            'more' => ["a\n\n<!--more-->\n\nb", 'a'],
+            'more with a text' => ["a\n\n<!--more Read on-->\n\nb", 'a'],
+            'page' => ["a\n\n<!--nextpage-->\n\nb", 'a'],
+            'page at the start' => ["<!--nextpage-->\n\na\n\n<!--nextpage-->\n\nb", 'a'],
+        ];
     }
 
     /**
@@ -35,7 +72,8 @@ class WordPressHtmlToDjotTest extends TestCase
             'more in a paragraph' => ['<p>a <!--more-->b <em>c</em></p>', 'a <!--more-->b _c_'],
             'more in a paragraph of its own' => ['<p>a</p><p><!--more--></p><p>b</p>', "a\n\n<!--more-->\n\nb"],
             'more in a div' => ['<div><p>a</p><!--more--><p>b</p></div>', "a\n\n<!--more-->\n\nb"],
-            'noteaser' => ["<p>a</p>\n<!--more--><!--noteaser-->\n<p>b</p>", "a\n\n<!--more--><!--noteaser-->\n\nb"],
+            'more with Markdown characters' => ['<p>a</p><!--more Read *this*--><p>b</p>', "a\n\n<!--more Read *this*-->\n\nb"],
+            'noteaser, which Djot would print' => ["<p>a</p>\n<!--more--><!--noteaser-->\n<p>b</p>", "a\n\n<!--more-->\n\nb"],
             'pages' => [
                 "<p>a</p>\n<!--nextpage-->\n<p>b</p>\n<!--nextpage-->\n<p>c</p>",
                 "a\n\n<!--nextpage-->\n\nb\n\n<!--nextpage-->\n\nc",

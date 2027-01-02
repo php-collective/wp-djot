@@ -35,7 +35,7 @@ class Migrator
 
     public function __construct()
     {
-        $this->htmlConverter = new WordPressHtmlToDjot();
+        $this->htmlConverter = new HtmlToDjot();
         $this->markdownConverter = new MarkdownToDjot();
     }
 
@@ -289,6 +289,7 @@ class Migrator
         // Preserve shortcodes
         $shortcodePlaceholders = [];
         $content = $this->protectShortcodes($content, $shortcodePlaceholders, $nonce);
+        $content = $this->protectMarkers($content, $shortcodePlaceholders, $nonce);
 
         // Preserve Gutenberg blocks (if any)
         $blockPlaceholders = [];
@@ -355,6 +356,23 @@ class Migrator
     {
         // Check for common HTML tags (not just < which could be comparison)
         return (bool)preg_match('/<(p|div|span|a|img|h[1-6]|ul|ol|li|table|strong|em|br|hr)[^>]*>/i', $content);
+    }
+
+    /**
+     * Protect the comments that WordPress reads from the content of a post: "Read more" and page breaks.
+     *
+     * @param string $content
+     * @param array<string, string> $placeholders
+     * @param string $nonce
+     */
+    private function protectMarkers(string $content, array &$placeholders, string $nonce): string
+    {
+        return preg_replace_callback('/<!--(?:more.*?|nextpage)-->/', static function (array $matches) use (&$placeholders, $nonce): string {
+            $placeholder = 'WPDJOTMARKER' . $nonce . count($placeholders) . 'MARK';
+            $placeholders[$placeholder] = $matches[0];
+
+            return $placeholder;
+        }, $content) ?? $content;
     }
 
     private function detectMarkdown(string $content): bool

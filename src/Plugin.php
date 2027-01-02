@@ -267,10 +267,10 @@ class Plugin
         // Extract Djot content from Gutenberg blocks if present
         $content = $this->extractDjotContent($content);
 
-        // Handle <!-- more --> tag - get content before it
-        if (str_contains($content, '<!--more-->')) {
-            $content = explode('<!--more-->', $content)[0];
-        }
+        // Only the text before the first "Read more" or page break. WordPress ignores a page break at the start.
+        $content = (string)preg_replace('/^\s*<!--nextpage-->/', '', $content);
+        $content = (string)strstr($content . '<!--more-->', '<!--more', true);
+        $content = (string)strstr($content . '<!--nextpage-->', '<!--nextpage-->', true);
 
         // Convert Djot to HTML (without TOC/permalinks)
         $html = $this->converter->convertExcerpt($content);

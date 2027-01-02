@@ -520,7 +520,7 @@ export function serializeToDjot(doc, loadedBlocks = null) {
             // If display text differs from heading, use [[Heading|display]] syntax
             add('ref ' + ref, (t, plain) => (ref && ref !== plain ? '[[' + ref + '|' + t + ']]' : '[[' + (ref || t) + ']]'));
         } else if (link && !isAutolink(node)) {
-            add('link ' + link.attrs?.href, t => '[' + t + '](' + link.attrs?.href + ')');
+            add('link ' + link.attrs?.href, t => '[' + t + '](' + linkDestination(link.attrs?.href) + ')');
         }
 
         if (find('bold')) add('bold', t => delimit('*', t));
@@ -533,6 +533,18 @@ export function serializeToDjot(doc, loadedBlocks = null) {
         if (find('subscript')) add('subscript', t => delimit('~', t));
 
         return result;
+    }
+
+    /**
+     * An unmatched parenthesis would end the destination early.
+     */
+    function linkDestination(href) {
+        let depth = 0;
+        for (const char of String(href)) {
+            depth += char === '(' ? 1 : char === ')' ? -1 : 0;
+            if (depth < 0) break;
+        }
+        return depth === 0 ? href : href.replace(/[()]/g, '\\$&');
     }
 
     /**

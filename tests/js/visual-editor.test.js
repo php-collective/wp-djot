@@ -137,6 +137,21 @@ describe('Visual editor serialization', () => {
       expect(instance.getDjot()).toBe('[`' + url + '`](' + url + ')');
     });
 
+    it.each([
+      ['https://e.org/a)b', 'https://e.org/a\\)b'],
+      ['https://e.org/a_(b)', 'https://e.org/a_(b)'],
+    ])('keeps the parentheses of a link: %s', async (url, destination) => {
+      const editor = await load(`<p><a href="${url}" data-djot-autolink="1">${url}</a></p>`);
+      editor.chain().selectAll().toggleCode().run();
+      expect(instance.getDjot()).toBe('[`' + url + '`](' + destination + ')');
+    });
+
+    it('ignores an invalid authored heading level', async () => {
+      const editor = await load('<h2 data-djot-source-level="-1" data-djot-src="## T" data-djot-plain="T">T</h2>');
+      editor.commands.insertContentAt(2, 'c');
+      expect(instance.getDjot()).toBe('## Tc');
+    });
+
     it('uses braces when the marked text ends in a space', async () => {
       const editor = await load('<p data-djot-src="one two" data-djot-plain="one two">one two</p>');
       editor.chain().setTextSelection({ from: 1, to: 5 }).toggleBold().run();

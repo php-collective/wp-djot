@@ -30,7 +30,7 @@ export const DjotRoundTripSource = Extension.create({
                         default: null,
                         parseHTML: element => {
                             const source = parseInt(element.getAttribute('data-djot-source-level'), 10);
-                            return source ? { source, rendered: parseInt(element.tagName.charAt(1), 10) } : null;
+                            return source >= 1 && source <= 6 ? { source, rendered: parseInt(element.tagName.charAt(1), 10) } : null;
                         },
                         renderHTML: () => ({}),
                     },

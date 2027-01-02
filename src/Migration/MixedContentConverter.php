@@ -37,14 +37,14 @@ class MixedContentConverter
      *
      * @var string
      */
-    private const TAG_REST = '(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
+    private const TAG_REST = '(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
 
     /**
      * A code block or code span, for the modifiers "ms". Uses the groups 1 and 2.
      *
      * @var string
      */
-    private const CODE = '^[ \t>]*(`{3,}|~{3,})[^\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
+    private const CODE = '^[ \t>]*(?:' . self::LIST_ITEM . '[ \t]+)?(`{3,}|~{3,})[^\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
         . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
 
     /**
@@ -78,19 +78,108 @@ class MixedContentConverter
         $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
         $this->tokens = 0;
 
-        return trim($this->convertFlow(str_replace(["\r\n", "\r"], "\n", $content), 0), "\n");
+        $content = $this->removeComments(str_replace(["\r\n", "\r"], "\n", $content));
+
+        return trim($this->convertFlow($content, 0), "\n");
+    }
+
+    /**
+     * Remove the HTML comments, which Djot would print. Without certainty about what is a comment
+     * and what is code, the content is refused.
+     */
+    private function removeComments(string $content): string
+    {
+        $mask = static fn (string $text): string => str_replace('<', ' ', $text);
+        // Same length as the content, with the start of each comment but no markup of code and comments
+        $searchable = $this->replace(
+            '/' . self::CODE . '|<!--.*?(?:-->|\z)/ms',
+            fn (array $matches): string => match (true) {
+                !str_starts_with($matches[0], '<!--') => $mask($matches[0]),
+                str_ends_with($matches[0], '-->') => '<' . $mask(substr($matches[0], 1)),
+                default => $this->refuse($matches[0], 0),
+            },
+            $content,
+        );
+        // The start of a comment in an attribute
+        if (preg_match('/<[a-z](?:[^<>"\']++|"[^"<]*+"|\'[^\'<]*+\')*+(?<==)["\'][^<>"\']*+<!--/i', $searchable, $matches, PREG_OFFSET_CAPTURE)) {
+            $this->refuse($content, $matches[0][1]);
+        }
+        $this->checkIndentation($content, $searchable);
+
+        $comment = '<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->';
+
+        return $this->replace(
+            '/' . self::CODE . '|^[ \t]*' . $comment . '[ \t]*(?:\n|\z)|' . $comment . '/ms',
+            static fn (array $matches): string => str_starts_with(ltrim($matches[0], " \t"), '<!--') ? '' : $matches[0],
+            $content,
+        );
+    }
+
+    /**
+     * Refuse HTML outside of elements that is indented like code. Four spaces after a blank line
+     * can be code, but also layout or a part of a list.
+     */
+    private function checkIndentation(string $content, string $searchable): void
+    {
+        $elements = $this->findElements($searchable, self::BLOCK_TAGS, true);
+        // Columns at which the content of the open list items starts
+        $lists = [];
+        $canBeCode = true;
+        $next = 0;
+        $offset = 0;
+        foreach (explode("\n", $searchable) as $line) {
+            $start = $offset;
+            $offset += strlen($line) + 1;
+            while (isset($elements[$next]) && $elements[$next][1] <= $start) {
+                $next++;
+            }
+            if (isset($elements[$next]) && $elements[$next][0] < $start) {
+                $canBeCode = false;
+
+                continue;
+            }
+            if (trim($line) === '') {
+                $canBeCode = true;
+
+                continue;
+            }
+
+            $indent = 0;
+            foreach (str_split(substr($line, 0, strspn($line, " \t"))) as $character) {
+                $indent += $character === "\t" ? 4 - $indent % 4 : strlen($character);
+            }
+            while ($lists !== [] && $indent < end($lists)) {
+                array_pop($lists);
+            }
+            if ($indent >= (end($lists) ?: 0) + 4) {
+                if ($canBeCode && preg_match('/<[a-z\/!]/i', $line)) {
+                    $this->refuse($content, $start);
+                }
+
+                continue;
+            }
+            $canBeCode = false;
+            if (preg_match('/^[ \t]*(' . self::LIST_ITEM . '[ \t]+)/', $line, $matches)) {
+                $lists[] = $indent + strlen($matches[1]);
+            }
+        }
+    }
+
+    /**
+     * @throws \RuntimeException
+     */
+    private function refuse(string $content, int $offset): never
+    {
+        $line = trim(substr($content, $offset, strcspn($content, "\n", $offset)));
+
+        throw new RuntimeException(
+            'It is not certain whether this is code, a comment or formatted text: "' . preg_replace('/^(.{80}).+$/u', '$1...', $line)
+            . '". Put code in a fenced block, or indent the line by less than four spaces, and migrate again.',
+        );
     }
 
     private function convertFlow(string $content, int $depth): string
     {
-        // Indented code exists only outside of elements
-        $indentedCode = $depth === 0 ? '|^[ \t]*\n(?:(?: {4}|\t)[^\n]*+(?:\n|\z))++' : '';
-        $content = $this->replace(
-            '/' . self::CODE . $indentedCode . '|<\/?[a-z]' . self::TAG_REST . '|(?:^[ \t]+)?<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->/msi',
-            static fn (array $matches): string => str_starts_with(ltrim($matches[0], " \t"), '<!--') ? '' : $matches[0],
-            $content,
-        );
-
         $blocks = [];
         $hasList = preg_match('/^[ \t>]*' . self::LIST_ITEM . '[ \t]/m', $content) === 1;
         $markdown = '';
@@ -155,7 +244,7 @@ class MixedContentConverter
         $literal = 0;
         $tables = 0;
         $result = '';
-        $parts = preg_split('/(<\/?[a-z]' . self::TAG_REST . '|<[^>]*+>)/i', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $parts = preg_split('/(<\/?[a-z]' . self::TAG_REST . '|<[^<>]*+>)/i', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
         foreach ($parts ?: throw new RuntimeException(preg_last_error_msg()) as $index => $part) {
             if ($index % 2 === 1) {
                 if (preg_match('/^<(\/?)(?:' . self::LITERAL_TAGS . ')\b/i', $part, $matches)) {

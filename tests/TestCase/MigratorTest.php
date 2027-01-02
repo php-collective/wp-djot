@@ -565,13 +565,29 @@ class MigratorTest extends TestCase
                 "<p>**a**</p>\n\n<!-- editorial\n\nnote -->\n\n<!--more-->\n\nb `<!-- c -->`",
                 "*a*\n\n<!--more-->\n\nb `<!-- c -->`",
             ],
-            'comment opener in an attribute' => [
-                '**a** <span title="<!--">Visible text</span> <!-- note -->after',
-                '*a* [Visible text]{title="<!--"} after',
+            'comment in a list item' => [
+                "<p>**a**</p>\n\n- item\n\n    <!-- editorial -->\n    next",
+                "*a*\n\n- item\n\n    next",
             ],
-            'comment in indented code' => [
-                "<p>**test**</p>\n\n    <!-- example -->",
-                "*test*\n\n```\n<!-- example -->\n```",
+            'comment before text in a list item' => [
+                "<p>**a**</p>\n\n- item\n\n  <!-- editorial -->next",
+                "*a*\n\n- item\n\n  next",
+            ],
+            'comment after a comparison' => ["<p>**a**</p>\n\nx<y\n\n<!-- <p>draft</p> -->", "*a*\n\nx<y"],
+            'comment between two lines' => ["<p>**a**</p>\n\nText\n<!-- note -->\nmore", "*a*\n\nText\nmore"],
+            'comment that starts with more' => ["<p>**a**</p>\n\n<!--More info for editors-->\n\nb", "*a*\n\nb"],
+            'comment with indented elements' => [
+                "<p>**a**</p>\n\n<!-- old\n\n    <p>draft</p>\n-->\n\nb",
+                "*a*\n\nb",
+            ],
+            'elements in a nested list' => [
+                "<p>**a**</p>\n\n- b\n\n    - <em>c</em>\n\n        <em>d</em>",
+                "*a*\n\n- b\n\n    - _c_\n\n        _d_",
+            ],
+            'indented code without HTML' => ["<p>**a**</p>\n\n    x < 1\n\nb", "*a*\n\n```\nx < 1\n```\n\nb"],
+            'fence in a list item' => [
+                "<p>**a**</p>\n\n- ~~~ html\n  <b>x</b> <!-- y -->\n  ~~~\n\n<p>b</p>",
+                "*a*\n\n- ~~~ html\n  <b>x</b> <!-- y -->\n  ~~~\n\nb",
             ],
             'indented comment in a div' => [
                 "<div>\n    <p>**a**</p>\n\n    <!-- note -->\n    <p>b</p>\n</div>",
@@ -587,6 +603,41 @@ class MigratorTest extends TestCase
                 "| *what* \\| `a|b` here | B |\n|---|---|",
             ],
             'line break in a table' => ["| a<br>b | *c* |\n|---|---|\n| 1 | 2 |", "| a b | _c_ |\n|---|---|\n| 1 | 2 |"],
+        ];
+    }
+
+    #[DataProvider('provideUncertainContent')]
+    public function testUncertainPlacesStopTheMigration(string $content, string $quote): void
+    {
+        global $wp_test_posts, $wp_test_comments, $wp_test_meta;
+        $this->createPost(76, $content);
+        $this->createComment(76, $content);
+
+        $post = $this->migrator->migrate(76, force: true);
+        $comment = $this->migrator->migrateComment(76);
+
+        $this->assertFalse($post['success']);
+        $this->assertFalse($comment['success']);
+        $this->assertStringContainsString($quote, $post['message']);
+        $this->assertSame($content, $wp_test_posts[76]->post_content);
+        $this->assertSame($content, $wp_test_comments[76]->comment_content);
+        $this->assertSame([], $wp_test_meta);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function provideUncertainContent(): array
+    {
+        return [
+            'comment that can be code' => ["<p>**a**</p>\n\n    <!-- <p>example</p> -->", '<!-- <p>example</p> -->'],
+            'at the start' => ["    <!-- example -->text\n\n<p>**a**</p>", '<!-- example -->text'],
+            'element that can be code' => ["<p>**a**</p>\n\nSee:\n\n    <div>\n      <b>x</b>\n    </div>", '<div>'],
+            'element behind a tab' => ["<p>**a**</p>\n\n\t<div>x</div>", '<div>x</div>'],
+            'code in a list item' => ["<p>**a**</p>\n\n- b\n\n      <em>c</em>", '<em>c</em>'],
+            'second line of code' => ["<p>**a**</p>\n\n    x\n    <em>c</em>", '<em>c</em>'],
+            'comment without an end' => ["<p>**a**</p>\n\n<!-- b", '<!-- b'],
+            'comment opener in an attribute' => ['**a** <span title="<!--">b</span> <!-- c -->d', '<span title='],
         ];
     }
 

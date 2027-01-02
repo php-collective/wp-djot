@@ -28,9 +28,4 @@ class UncertainContentException extends RuntimeException
             . '". Put code in a fenced block, or indent the line by less than four spaces, and migrate again.',
         );
     }
-
-    public function withText(string $text): self
-    {
-        return new self($text);
-    }
 }

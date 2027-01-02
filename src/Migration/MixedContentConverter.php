@@ -85,6 +85,11 @@ class MixedContentConverter
      */
     private const MARK = 'WPDJOTCOMMENT';
 
+    /**
+     * @var int
+     */
+    private const MAX_PASSES = 6;
+
     private string $token = '';
 
     private int $tokens = 0;
@@ -113,7 +118,8 @@ class MixedContentConverter
 
     /**
      * Remove the HTML comments, which Djot would print. Only the converted content tells whether a
-     * comment is an example in code, so each one is marked and looked up there.
+     * comment starts in code, so each one is marked and looked up there. Without the removed
+     * comments the rest can read differently, so this repeats until nothing changes.
      *
      * @param string $content
      * @param \Closure(string): string $convert
@@ -123,31 +129,74 @@ class MixedContentConverter
     public function removeComments(string $content, Closure $convert): string
     {
         $content = str_replace(["\r\n", "\r"], "\n", $content);
-        [$marked, $comments] = $this->markComments($content);
-        if ($comments === []) {
-            return $content;
+        $key = self::MARK . substr(md5($content), 0, 12);
+        // Comment tags that are text in code, by mark: L for a start, R for its end
+        $literals = [];
+        for ($pass = 0; $pass < self::MAX_PASSES; $pass++) {
+            [$marked, $comments] = $this->markComments($content, $key . 'P' . $pass . 'N');
+            if ($comments === [] && $literals === []) {
+                return $content;
+            }
+            try {
+                $djot = $convert($marked);
+            } catch (UncertainContentException $exception) {
+                throw new UncertainContentException(strtr($exception->text, $comments + $literals));
+            }
+            $inCode = $this->findMarksInCode($djot);
+            $visible = array_diff_key($literals, $inCode);
+            foreach ($visible as $mark => $tag) {
+                $partner = strtr($mark, 'LR', 'RL');
+                if ($tag === '-->' && !isset($visible[$partner])) {
+                    throw new UncertainContentException(strtr((string)strstr($marked, $partner), $comments + $literals));
+                }
+                if (isset($literals[$partner])) {
+                    $visible[$partner] = $literals[$partner];
+                }
+            }
+            if ($comments === [] && $visible === []) {
+                return strtr($content, $literals);
+            }
+            $literals = array_diff_key($literals, $visible);
+            $content = strtr($this->resolveComments($marked, $comments, $inCode, $key . 'P' . $pass, $literals), $visible);
         }
 
-        try {
-            $djot = $convert($marked);
-        } catch (UncertainContentException $exception) {
-            throw $exception->withText(strtr($exception->text, $comments));
-        }
-        $text = $this->collectText((new DjotConverter())->parse($djot));
+        throw new UncertainContentException(strtr((string)strstr($content, $key), $literals));
+    }
 
+    /**
+     * Remove the comments outside code, and replace the start of the others with a mark.
+     *
+     * @param string $marked
+     * @param array<string, string> $comments
+     * @param array<string, true> $inCode
+     * @param string $key
+     * @param array<string, string> $literals
+     *
+     * @throws \WpDjot\Migration\UncertainContentException
+     */
+    private function resolveComments(string $marked, array $comments, array $inCode, string $key, array &$literals): string
+    {
         $kept = [];
         $offset = 0;
         foreach ($comments as $mark => $comment) {
-            $start = (int)strpos($marked, $mark, $offset);
-            if (str_contains($djot, $mark) && !str_contains($text, substr($mark, 4, -3))) {
-                $kept[$mark] = $comment;
-            } elseif ($this->canStartInside(substr($marked, $offset, $start - $offset), $comment)) {
-                throw new UncertainContentException(strtr(substr($marked, $start), $comments));
+            $position = (int)strpos($marked, $mark, $offset);
+            if (isset($inCode[substr($mark, 4, -3)])) {
+                $number = count($kept);
+                $start = $key . 'L' . $number . 'E';
+                $literals[$start] = '<!--';
+                $kept[$mark] = $start . substr($comment, 4);
+                if (str_ends_with($comment, '-->')) {
+                    $end = $key . 'R' . $number . 'E';
+                    $literals[$end] = '-->';
+                    $kept[$mark] = $start . substr($comment, 4, -3) . $end;
+                }
+            } elseif ($this->canStartInside(substr($marked, $offset, $position - $offset), $comment)) {
+                throw new UncertainContentException(strtr(substr($marked, $position), $comments + $literals));
             }
-            $offset = $start + strlen($mark);
+            $offset = $position + strlen($mark);
         }
 
-        $mark = '<!--' . self::MARK . '[0-9a-f]{12}N\d+-->';
+        $mark = '<!--' . self::MARK . '\w+-->';
 
         return strtr($this->replace(
             '/^[ \t]*(' . $mark . ')[ \t]*(?:\n|\z)|(' . $mark . ')/m',
@@ -157,16 +206,28 @@ class MixedContentConverter
     }
 
     /**
+     * @return array<string, true> The marks that Djot prints, but not as text
+     */
+    private function findMarksInCode(string $djot): array
+    {
+        $pattern = '/' . self::MARK . '[0-9a-f]{12}P\d+[NLR]\d+E/';
+        preg_match_all($pattern, $djot, $all);
+        preg_match_all($pattern, $this->collectText((new DjotConverter())->parse($djot)), $text);
+
+        return array_fill_keys(array_diff($all[0], $text[0]), true);
+    }
+
+    /**
      * @param string $content
+     * @param string $key
      *
      * @return array{string, array<string, string>} The content with marks, and the comments by mark
      */
-    private function markComments(string $content): array
+    private function markComments(string $content, string $key): array
     {
         $comments = [];
-        $key = '<!--' . self::MARK . substr(md5($content), 0, 12) . 'N';
         $mark = static function (array $matches) use (&$comments, $key): string {
-            $mark = $key . count($comments) . '-->';
+            $mark = '<!--' . $key . count($comments) . 'E-->';
             $comments[$mark] = $matches[0];
 
             return $mark;

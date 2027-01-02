@@ -243,7 +243,10 @@ class Plugin
 
         // Process full content as Djot using configured post profile
         if ($this->options['process_full_content']) {
-            return $this->converter->convertArticle($this->protectShortcodes($content));
+            $html = $this->converter->convertArticle($this->protectShortcodes($content));
+
+            // An attribute, such as the label of an image, cannot hold a shortcode with quotes
+            return preg_match('/<[^<>]*WPDJOTSHORTCODE[0-9a-f]{12}N/', $html) === 1 ? $this->converter->convertArticle($content) : $html;
         }
 
         // Only process {djot}...{/djot} blocks
@@ -260,6 +263,10 @@ class Plugin
         if (!str_contains($content, '[' . $tag)) {
             return $content;
         }
+        // A reference with the name of the shortcode: [text][djot] is a link
+        if (preg_match('#^[ \t]*\[' . preg_quote($tag, '#') . '\]:[ \t]*[^\s\[]*[ \t]*$#m', $content) === 1) {
+            return $content;
+        }
 
         // A link [djot](url) or a span [djot]{.class} is no shortcode, unless an end tag follows
         $name = preg_quote($tag, '#');
@@ -273,12 +280,6 @@ class Plugin
                 static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
                 $searchable,
             ) ?? $searchable;
-        }
-        // The label of an image becomes an attribute, which cannot hold a shortcode with quotes, and a
-        // reference can have the same name. Djot then reads the whole post, shortcodes included.
-        $inLabel = '!\[(?!/' . $name . '\])(?:(?!\[' . $name . '[\s\]]|!\[)(?:[^\]\n]|\](?![(\[])))*+\[' . $name . '[\s\]]';
-        if (preg_match('#' . $inLabel . '|^[ \t]*\[' . $name . '\]:#m', $searchable) === 1) {
-            return $content;
         }
         preg_match_all('/' . get_shortcode_regex([$tag]) . '/s', $searchable, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 

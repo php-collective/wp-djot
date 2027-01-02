@@ -226,8 +226,19 @@ class PluginTest extends TestCase
             'image label' => ['![see [djot class="k"]*x*[/djot]](/img)'],
             'image label that starts with it' => ['![[djot]*x*[/djot]](/img)'],
             'link in an image label' => ['![a \![see [djot class="k"]*x*[/djot]](/a)](/img)'],
+            'image label with a link' => ["![see [link](/a)\n[djot class=\"k\"]*x*[/djot]](/img)"],
             'reference with the same name' => ["[go][djot] and [djot]*x*[/djot]\n\n[djot]: /docs"],
         ];
+    }
+
+    public function testShortcodeThatLooksLikeAReferenceOrAnImage(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("\\![see [djot]*x*[/djot]](/a)\n\n[djot]: *hello world*[/djot]"));
+
+        $this->assertStringContainsString('<a href="/a">see [djot]*x*[/djot]</a>', $html);
+        $this->assertStringContainsString('[djot]: *hello world*[/djot]', $html);
     }
 
     public function testShortcodeNextToAnImage(): void

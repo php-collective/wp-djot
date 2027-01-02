@@ -20,6 +20,7 @@ export default defineConfig({
       'https://esm.sh/@tiptap/extension-highlight@2': '@tiptap/extension-highlight',
       'https://esm.sh/@tiptap/extension-subscript@2': '@tiptap/extension-subscript',
       'https://esm.sh/@tiptap/extension-superscript@2': '@tiptap/extension-superscript',
+      'https://esm.sh/@tiptap/extension-code@2': '@tiptap/extension-code',
       'https://esm.sh/@tiptap/extension-code-block@2': '@tiptap/extension-code-block',
       'https://esm.sh/@tiptap/extension-bullet-list@2': '@tiptap/extension-bullet-list',
       'https://esm.sh/@tiptap/extension-ordered-list@2': '@tiptap/extension-ordered-list',

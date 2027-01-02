@@ -24,6 +24,7 @@
  */
 export function serializeToDjot(doc, loadedBlocks = null) {
     let output = '';
+    const headingAttributes = new Set();
 
     function serializeNode(node, depth = 0) {
         if (!node) return;
@@ -61,7 +62,16 @@ export function serializeToDjot(doc, loadedBlocks = null) {
                     output += ensureTrailingNewline(node.attrs.djotSrc);
                     break;
                 }
-                output += '#'.repeat(node.attrs?.level || 1) + ' ' + serializeInline(node.content) + '\n';
+                const level = Math.max(1, (node.attrs?.level || 1) - (node.attrs?.djotLevelShift || 0));
+                // A trailing {#id} is not part of the editable text
+                const trailing = (node.attrs?.djotSrc || '').match(/^#.*\s(\{[^{}]*\})\s*$/);
+                output += '#'.repeat(level) + ' ' + serializeInline(node.content).trimEnd();
+                // Both halves of a split heading carry the source
+                if (trailing && !headingAttributes.has(trailing[1])) {
+                    headingAttributes.add(trailing[1]);
+                    output += ' ' + trailing[1];
+                }
+                output += '\n';
                 break;
 
             case 'bulletList':
@@ -217,11 +227,48 @@ export function serializeToDjot(doc, loadedBlocks = null) {
 
         // Dashes per column of the original separator
         const colWidths = table.attrs?.colWidths || [];
-        // Columns still covered by a cell with a rowspan: column => rows left
-        const spanned = [];
+        const lines = layoutTable(rows);
 
-        rows.forEach((row, rowIndex) => {
-            const cells = row.content || [];
+        // A merged cell knows only the alignment of its first column, so the others come from the rows below
+        let below = [];
+        for (let i = lines.length - 1; i >= 0; i--) {
+            const { alignments, isHeader } = lines[i];
+            below = lines[i].texts.map((text, column) => (column in alignments ? alignments[column] : below[column] ?? null));
+            lines[i].alignments = below;
+            if (isHeader) {
+                below = [];
+            }
+        }
+
+        lines.forEach(({ texts, alignments, isHeader }, rowIndex) => {
+            // A space before the dashes would turn the separator into a data row
+            const separator = '|' + texts.map((text, i) => {
+                const align = alignments[i];
+                return (align === 'left' || align === 'center' ? ':' : '')
+                    + '-'.repeat(Math.max(1, colWidths[i] || 3))
+                    + (align === 'right' || align === 'center' ? ':' : '');
+            }).join('|') + '|\n';
+
+            // Without a header row, a leading separator carries the alignment
+            if (rowIndex === 0 && !isHeader && alignments.some(Boolean)) {
+                output += separator;
+            }
+            output += '| ' + texts.join(' | ') + ' |\n';
+            if (isHeader) {
+                output += separator;
+            }
+        });
+    }
+
+    /**
+     * Lay the cells out on a grid, with `<` and `^` for the columns a merged cell covers
+     */
+    function layoutTable(rows) {
+        const lines = [];
+        // Rows still covered by a cell above, per column
+        const spanned = [];
+        const isCovered = () => spanned.length > 0 && spanned.every(left => left > 0);
+        const addLine = cells => {
             const texts = [];
             const alignments = [];
             const fillSpanned = () => {
@@ -235,37 +282,33 @@ export function serializeToDjot(doc, loadedBlocks = null) {
                 fillSpanned();
                 const column = texts.length;
                 const colspan = cell.attrs?.colspan || 1;
-                const rowspan = cell.attrs?.rowspan || 1;
-                texts.push(serializeCell(cell));
-                for (let i = 1; i < colspan; i++) {
-                    texts.push('<');
-                }
-                for (let i = 0; i < colspan; i++) {
-                    alignments[column + i] = cell.attrs?.align || null;
-                    spanned[column + i] = rowspan - 1;
+                alignments[column] = cell.attrs?.align || null;
+                texts.push(serializeCell(cell), ...Array(colspan - 1).fill('<'));
+                for (let i = column; i < column + colspan; i++) {
+                    spanned[i] = (cell.attrs?.rowspan || 1) - 1;
                 }
             });
             fillSpanned();
+            lines.push({
+                texts,
+                alignments,
+                isHeader: cells.length > 0 && cells.every(cell => cell.type === 'tableHeader'),
+            });
+        };
 
-            const isHeader = cells.length > 0 && cells.every(cell => cell.type === 'tableHeader');
-            // A space before the dashes would turn the separator into a data row
-            const separator = '|' + texts.map((text, i) => {
-                const dashes = '-'.repeat(Math.max(1, colWidths[i] || 3));
-                const align = alignments[i];
-                return (align === 'left' || align === 'center' ? ':' : '')
-                    + dashes
-                    + (align === 'right' || align === 'center' ? ':' : '');
-            }).join('|') + '|\n';
-
-            // Without a header row, a leading separator carries the alignment
-            if (rowIndex === 0 && !isHeader && alignments.some(Boolean)) {
-                output += separator;
+        rows.forEach(row => {
+            const cells = row.content || [];
+            // djot-php renders no row for a line that holds only `^`
+            while (cells.length > 0 && isCovered()) {
+                addLine([]);
             }
-            output += '| ' + texts.join(' | ') + ' |\n';
-            if (isHeader) {
-                output += separator;
-            }
+            addLine(cells);
         });
+        while (isCovered()) {
+            addLine([]);
+        }
+
+        return lines;
     }
 
     function serializeCell(cell) {

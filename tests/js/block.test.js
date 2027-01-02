@@ -148,6 +148,23 @@ describe('Djot block in Visual mode', () => {
     expect(outer).toHaveBeenCalledTimes(1);
   });
 
+  it('warns again when the block editor brings back other lossy content', async () => {
+    await mount('Before');
+    window.wp.apiFetch.mockResolvedValueOnce({ html: '<p>Lost</p>' });
+    await act(async () => setContent('Lossy'));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.textContent).toContain('Continue Anyway');
+    }, WAIT);
+    await click('Continue Anyway');
+    window.wp.apiFetch.mockResolvedValueOnce({ html: '<p>Gone</p>' });
+    await act(async () => setContent('Other'));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.textContent).toContain('Continue Anyway');
+    }, WAIT);
+  });
+
   it('warns when a table separator the parser rejects would change', async () => {
     window.wp.apiFetch.mockResolvedValueOnce({ html: '<table><tr><th>a</th></tr></table>' });
     await act(async () => root.render(null));

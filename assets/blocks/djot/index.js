@@ -114,7 +114,8 @@
             const visualEditorInstance = useRef( null );
             // The block content the visual editor currently stands for, null outside visual mode
             const visualContent = useRef( null );
-            const visualLossAccepted = useRef( false );
+            // The content for which the user accepted the round-trip loss
+            const visualLossAccepted = useRef( null );
             const [ visualReload, setVisualReload ] = useState( 0 );
             const [ showLinkModal, setShowLinkModal ] = useState( false );
             const [ showImageModal, setShowImageModal ] = useState( false );
@@ -1660,7 +1661,7 @@
             // Initialize visual editor when switching to visual mode
             useEffect( function() {
                 if ( editorMode !== 'visual' ) {
-                    visualLossAccepted.current = false;
+                    visualLossAccepted.current = null;
                     return;
                 }
                 if ( ! visualEditorRef.current ) return;
@@ -1714,7 +1715,7 @@
                         baseline = instance.getDjot();
 
                         // Check for round-trip data loss before proceeding
-                        if ( content && ! visualLossAccepted.current ) {
+                        if ( content && visualLossAccepted.current !== source ) {
                             // Normalize both for comparison (ignore whitespace differences)
                             function normalizeForComparison( djot ) {
                                 if ( ! djot ) return '';
@@ -2645,7 +2646,7 @@
                                 if ( pendingVisualEditorInstance.current ) {
                                     visualEditorInstance.current = pendingVisualEditorInstance.current;
                                     pendingVisualEditorInstance.current = null;
-                                    visualLossAccepted.current = true;
+                                    visualLossAccepted.current = visualContent.current;
                                 }
                                 setShowDiffModal( false );
                                 setDiffData( null );

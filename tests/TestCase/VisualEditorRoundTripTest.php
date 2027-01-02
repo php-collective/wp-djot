@@ -46,6 +46,15 @@ class VisualEditorRoundTripTest extends TestCase
         $this->assertStringNotContainsString('data-djot-src="``` php', $html);
     }
 
+    public function testConvertExcerptKeepsTabsInCodeForVisualEditor(): void
+    {
+        $converter = new Converter(safeMode: false);
+        $djot = "```make\nall:\n\techo\n```";
+
+        $this->assertStringContainsString("all:\n\techo</code>", $converter->convertExcerpt($djot));
+        $this->assertStringNotContainsString("\t", $converter->convertArticle($djot));
+    }
+
     public function testConvertExcerptRestoresNestedFenceSourcesInOrder(): void
     {
         $converter = new Converter(safeMode: false);

@@ -16,6 +16,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write `{-text-}`. Before, they could write `{~text~}`, which is subscript.
   Existing posts are not changed.
 - The block sidebar no longer offers "Visual" when the visual editor is disabled in the settings. The button opened an empty editor.
+- A `[djot]` shortcode in a post that is converted as a whole renders its
+  content once. Before, readers saw HTML tags such as `<strong>` as text.
+- An excerpt requested for another post no longer shows the current post.
+- Manual excerpts stay as written when conversion is off for their post type.
+- Excerpts include Djot blocks that have attributes besides their content, such
+  as a wide alignment.
+- Code examples can show the `<span id="more-42"></span>` anchor again.
+- "Markdown Compatibility" shows single line breaks, as its description says,
+  while the line break setting is on its default. Choose "Space" to hide them.
+- The comment preview converts only `{djot}...{/djot}` regions when "Process
+  Full Comments" is off, as published comments do.
+- Blocks keep the `id` of lists, figures and code blocks.
+- A block that contains only `0` is rendered.
+- `wpdjot_converter_{post_type}` filters apply when a page shows several post
+  types.
+- Raw HTML in posts is escaped when `DISALLOW_UNFILTERED_HTML` is set, also with
+  the "Full" and "None" profiles.
+- Uninstalling on a network removes the settings of every site, not only of the
+  first 100.
+- Browsers load the current Mermaid file after an update.
 - `wp djot migrate` and `wp djot migrate-comments` refuse content that was
   already migrated, also with `--force`. Before, a second run replaced the
   backup with the converted text, so a rollback could not restore the original.

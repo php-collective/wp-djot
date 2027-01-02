@@ -139,7 +139,7 @@ class Converter
         // raw-HTML passthrough must never be possible regardless of the plugin
         // setting (mirrors how core strips the unfiltered_html capability).
         $safeMode = (bool)($options['safe_mode'] ?? true)
-            || (defined('DISALLOW_UNFILTERED_HTML') && DISALLOW_UNFILTERED_HTML);
+            || self::isRawHtmlForbidden();
 
         return new self(
             safeMode: $safeMode,
@@ -162,6 +162,11 @@ class Converter
         );
     }
 
+    private static function isRawHtmlForbidden(): bool
+    {
+        return defined('DISALLOW_UNFILTERED_HTML') && DISALLOW_UNFILTERED_HTML;
+    }
+
     /**
      * Get or create a converter for the specified profile.
      *
@@ -169,10 +174,24 @@ class Converter
      * @param bool $safeMode
      * @param string $context Context name for filters: 'article', 'feed', 'comment', or 'excerpt'
      * @param bool $roundTripMode Enable round-trip mode for visual editor (adds data-djot-* attributes)
+     * @param string|null $postType Post type for the filters, the one of the current post by default
      */
-    private function getProfileConverter(string $profileName, bool $safeMode, string $context = 'article', bool $roundTripMode = false): DjotConverter
-    {
+    private function getProfileConverter(
+        string $profileName,
+        bool $safeMode,
+        string $context = 'article',
+        bool $roundTripMode = false,
+        ?string $postType = null,
+    ): DjotConverter {
         $softBreakSetting = $context === 'comment' ? $this->commentSoftBreak : $this->postSoftBreak;
+        if ($roundTripMode) {
+            // The visual editor would save a rendered break as an authored one
+            $softBreakSetting = 'newline';
+        } elseif ($this->markdownMode && $softBreakSetting === 'newline') {
+            $softBreakSetting = 'br';
+        }
+        // The converter is customized per context and post type below
+        $postType ??= function_exists('get_post_type') ? (string)get_post_type() : '';
         $tocKey = ($this->tocEnabled && $context === 'article')
             ? '_toc_' . $this->tocPosition . '_' . $this->tocMinLevel . '_' . $this->tocMaxLevel . '_' . $this->tocListType
             : '';
@@ -186,7 +205,7 @@ class Converter
         $mermaidKey = $this->mermaidEnabled && $context !== 'comment' && $context !== 'feed' ? '_mermaid' : '';
         $roundTripKey = $roundTripMode ? '_rt' : '';
         $feedKey = $context === 'feed' ? '_feed' : '';
-        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey;
+        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey . '_' . $context . '_' . $postType;
 
         if (!isset($this->profileConverters[$key])) {
             // 'none' means no profile restrictions at all
@@ -347,8 +366,7 @@ class Converter
                 $converter = apply_filters('wpdjot_converter', $converter, $context);
 
                 // Post-type specific filter
-                $postType = function_exists('get_post_type') ? get_post_type() : null;
-                if ($postType) {
+                if ($postType !== '') {
                     /** @var \Djot\DjotConverter $converter */
                     $converter = apply_filters("wpdjot_converter_{$postType}", $converter, $context);
                 }
@@ -406,7 +424,7 @@ class Converter
         // so the feed context leaves out the TOC, permalinks and Mermaid containers.
         $context = is_feed() ? 'feed' : 'article';
         $djot = $this->preProcess($djot, true);
-        $converter = $this->getProfileConverter($this->postProfile, false, $context);
+        $converter = $this->getProfileConverter($this->postProfile, self::isRawHtmlForbidden(), $context);
 
         try {
             $html = $converter->convert($djot);
@@ -415,7 +433,7 @@ class Converter
             // Fatal parse error in strict mode. Fall back to a lenient converter so the
             // page still renders for visitors, then synthesize a warning for the banner.
             $lenient = new DjotConverter(
-                safeMode: false,
+                safeMode: self::isRawHtmlForbidden(),
                 profile: $this->profileForFallback(),
                 parser: new LegacyBlockParser(markdownMode: $this->markdownMode),
             );
@@ -453,15 +471,18 @@ class Converter
 
     /**
      * Convert for excerpts using article profile but without TOC or permalinks.
+     *
+     * @param string $djot
+     * @param string|null $postType Post type of the excerpt, the one of the current post by default
      */
-    public function convertExcerpt(string $djot): string
+    public function convertExcerpt(string $djot, ?string $postType = null): string
     {
         $djot = $this->preProcess($djot, true);
         $frontmatterSource = $this->extractLeadingFrontmatterSource($djot);
         $roundTripBlockSources = $this->extractRoundTripBlockSources($djot);
         $djot = $this->protectRoundTripSmartQuoteLiterals($djot);
         // Use round-trip mode for visual editor compatibility
-        $converter = $this->getProfileConverter($this->postProfile, false, 'excerpt', roundTripMode: true);
+        $converter = $this->getProfileConverter($this->postProfile, self::isRawHtmlForbidden(), 'excerpt', roundTripMode: true, postType: $postType);
         $html = $converter->convert($djot);
         // The extensions of djot-php add a rebuilt source behind the authored one.
         $html = preg_replace('/(<(?:div|pre)\b[^>]* data-djot-src="[^"]*"[^>]*?) data-djot-src="[^"]*"/', '$1', $html) ?? $html;
@@ -706,6 +727,21 @@ class Converter
     }
 
     /**
+     * Convert only the {djot}...{/djot} regions of a text.
+     *
+     * @param string $content
+     * @param bool $isComment Whether to use the comment profile
+     */
+    public function convertRegions(string $content, bool $isComment): string
+    {
+        return preg_replace_callback(
+            '/\{djot\}(.*?)\{\/djot\}/s',
+            fn (array $matches): string => $isComment ? $this->convertComment($matches[1]) : $this->convertArticle($matches[1]),
+            $content,
+        ) ?? $content;
+    }
+
+    /**
      * Prepend a visible warning banner to the rendered HTML if any parse warnings
      * were collected, and the current visitor is a logged-in user who can edit posts.
      *
@@ -914,8 +950,8 @@ class Converter
             ? wp_kses_allowed_html('post')
             : [];
 
-        // Djot-specific elements not in WordPress default allowlist
-        $allowedHtml = array_merge($allowedHtml, [
+        // Elements and attributes Djot needs on top of the WordPress allowlist
+        $djotHtml = [
             'input' => [
                 'type' => true,
                 'id' => true,
@@ -941,7 +977,10 @@ class Converter
             'figcaption' => [
                 'class' => true,
             ],
-        ]);
+        ];
+        foreach ($djotHtml as $tag => $attributes) {
+            $allowedHtml[$tag] = $attributes + ($allowedHtml[$tag] ?? []);
+        }
 
         /**
          * Filter allowed HTML tags for wp_kses sanitization.

@@ -138,7 +138,7 @@ Control how single line breaks (soft breaks) are rendered:
 
 | Mode | Description |
 |------|-------------|
-| Default (invisible) | Standard Djot behavior - line breaks are not visible in output |
+| Default (invisible) | Standard Djot behavior - line breaks are not visible in output. With Markdown Compatibility enabled, they are rendered as `<br>` |
 | Space | Render as a space character |
 | Visible line break | Render as `<br>` tag - useful for poetry, addresses, or lyrics |
 

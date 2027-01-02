@@ -15,6 +15,7 @@ use WP_Post;
 use WP_REST_Request;
 use WP_REST_Response;
 use WpDjot\Converter;
+use WpDjot\Plugin;
 
 /**
  * Registers the Djot Gutenberg block.
@@ -146,7 +147,7 @@ class DjotBlock
                 'mermaid',
                 WPDJOT_PLUGIN_URL . 'assets/js/vendor/mermaid.min.js',
                 [],
-                '11.15.0',
+                Plugin::assetVersion('assets/js/vendor/mermaid.min.js'),
                 true,
             );
 
@@ -246,9 +247,9 @@ class DjotBlock
      */
     public function renderLegacyBlock(array $attributes): string
     {
-        $content = $attributes['content'] ?? '';
+        $content = (string)($attributes['content'] ?? '');
 
-        if (!$content) {
+        if ($content === '') {
             return '';
         }
 
@@ -283,9 +284,9 @@ class DjotBlock
      */
     public function renderPreview(WP_REST_Request $request): WP_REST_Response
     {
-        $content = $request->get_param('content');
+        $content = (string)$request->get_param('content');
 
-        if (!$content) {
+        if ($content === '') {
             return new WP_REST_Response(['html' => ''], 200);
         }
 
@@ -350,7 +351,12 @@ class DjotBlock
                 : substr($content, 0, 20000);
         }
 
-        $html = $this->converter->convertComment($content);
+        if (!empty($options['process_full_comments'] ?? true)) {
+            $html = $this->converter->convertComment($content);
+        } else {
+            // WordPress prints the text outside {djot}...{/djot}: filtered when it is saved, formatted on output
+            $html = wpautop(wptexturize($this->converter->convertRegions(wp_kses($content, 'pre_comment_content'), true)));
+        }
 
         // Remove the wrapper div for preview
         $html = preg_replace('/^<div class="djot-content">(.*)<\/div>$/s', '$1', $html) ?? $html;

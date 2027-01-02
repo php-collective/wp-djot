@@ -272,12 +272,34 @@ class Migrator
     }
 
     /**
-     * Convert content to Djot format.
+     * Convert a post, but keep the comments that WordPress reads from its content: "Read more" and page breaks.
+     *
+     * They go first and come back last, because a marker can contain brackets and a shortcode can contain a marker.
      *
      * @param string $content
      * @param array<string, mixed> $analysis
      */
     private function convert(string $content, array $analysis): string
+    {
+        $token = 'WPDJOTMARKER' . substr(md5($content), 0, 12) . 'N';
+        $markers = [];
+        $protected = preg_replace_callback('/<!--(?:more.*?|nextpage)-->/', static function (array $matches) use (&$markers, $token): string {
+            $placeholder = $token . count($markers) . 'MARK';
+            $markers[$placeholder] = $matches[0];
+
+            return $placeholder;
+        }, $content) ?? $content;
+
+        return strtr($this->convertContent($protected, $analysis), $markers);
+    }
+
+    /**
+     * Convert content to Djot format.
+     *
+     * @param string $content
+     * @param array<string, mixed> $analysis
+     */
+    private function convertContent(string $content, array $analysis): string
     {
         // Content-derived nonce keeps placeholder tokens unique to this conversion, so
         // content that happens to contain a placeholder-shaped literal cannot collide
@@ -285,10 +307,6 @@ class Migrator
         // collision (content embedding the hash of itself) is not constructable. md5
         // never throws and stays hex, so the token is free of characters djot escapes.
         $nonce = substr(md5($content), 0, 12);
-
-        // First, because a marker can contain brackets and a shortcode can contain a marker
-        $markers = [];
-        $content = $this->protectMarkers($content, $markers, $nonce);
 
         // Preserve shortcodes
         $shortcodePlaceholders = [];
@@ -316,7 +334,7 @@ class Migrator
             $content = str_replace($placeholder, $shortcode, $content);
         }
 
-        return strtr($content, $markers);
+        return $content;
     }
 
     /**
@@ -359,23 +377,6 @@ class Migrator
     {
         // Check for common HTML tags (not just < which could be comparison)
         return (bool)preg_match('/<(p|div|span|a|img|h[1-6]|ul|ol|li|table|strong|em|br|hr)[^>]*>/i', $content);
-    }
-
-    /**
-     * Protect the comments that WordPress reads from the content of a post: "Read more" and page breaks.
-     *
-     * @param string $content
-     * @param array<string, string> $placeholders
-     * @param string $nonce
-     */
-    private function protectMarkers(string $content, array &$placeholders, string $nonce): string
-    {
-        return preg_replace_callback('/<!--(?:more.*?|nextpage)-->/', static function (array $matches) use (&$placeholders, $nonce): string {
-            $placeholder = 'WPDJOTMARKER' . $nonce . count($placeholders) . 'MARK';
-            $placeholders[$placeholder] = $matches[0];
-
-            return $placeholder;
-        }, $content) ?? $content;
     }
 
     private function detectMarkdown(string $content): bool

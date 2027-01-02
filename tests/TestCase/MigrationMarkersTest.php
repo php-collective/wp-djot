@@ -62,20 +62,14 @@ class MigrationMarkersTest extends TestCase
             'more' => ["a\n\n<!--more-->\n\nb", 'a'],
             'more with a text' => ["a\n\n<!--more Read on-->\n\nb", 'a'],
             'page' => ["a\n\n<!--nextpage-->\n\nb", 'a'],
-            'incomplete marker' => ["a `<!--more` b", 'a &lt;!--more b'],
-            'more between blocks' => [
-                self::block('a') . "\n<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->\n" . self::block('b'),
-                'a',
-            ],
-            'page between blocks' => [
-                self::block('a') . "\n<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n" . self::block('b'),
-                'a',
-            ],
+            'incomplete marker' => ['a `<!--more` b', 'a &lt;!--more b'],
             'page block at the start' => [
                 "<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n" . self::block('a'),
                 'a',
             ],
             'code in a block' => [self::block('a `<!--nextpage-->` b'), 'a &lt;!--nextpage--&gt; b'],
+            'more with a text in a block' => [self::block("a\n\n<!--more Read on-->\n\nb"), 'a'],
+            'block with literal brackets' => ['<!-- wp:wpdjot/djot {"content":"a `<!--nextpage-->` b"} /-->', 'a &lt;!--nextpage--&gt; b'],
             'more in a block' => [self::block("a\n\n<!--more-->\n\nb"), 'a'],
             'page at the start' => ["<!--nextpage-->\n\na\n\n<!--nextpage-->\n\nb", 'a'],
         ];

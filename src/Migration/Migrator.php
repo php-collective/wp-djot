@@ -286,10 +286,13 @@ class Migrator
         // never throws and stays hex, so the token is free of characters djot escapes.
         $nonce = substr(md5($content), 0, 12);
 
+        // First, because a marker can contain brackets and a shortcode can contain a marker
+        $markers = [];
+        $content = $this->protectMarkers($content, $markers, $nonce);
+
         // Preserve shortcodes
         $shortcodePlaceholders = [];
         $content = $this->protectShortcodes($content, $shortcodePlaceholders, $nonce);
-        $content = $this->protectMarkers($content, $shortcodePlaceholders, $nonce);
 
         // Preserve Gutenberg blocks (if any)
         $blockPlaceholders = [];
@@ -313,7 +316,7 @@ class Migrator
             $content = str_replace($placeholder, $shortcode, $content);
         }
 
-        return $content;
+        return strtr($content, $markers);
     }
 
     /**

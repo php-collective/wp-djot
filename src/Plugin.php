@@ -262,15 +262,17 @@ class Plugin
             return $excerpt;
         }
 
-        $content = $post->post_content;
+        // Only the text before the first "Read more" or page break. WordPress ignores a page break at the start.
+        $content = (string)preg_replace('/^\s*(?:<!-- wp:nextpage -->\s*)?<!--nextpage-->/', '', $post->post_content);
+        $content = (string)preg_replace('/<!--(?:more[^\n]*?|nextpage)-->.*+/s', '', $content);
 
         // Extract Djot content from Gutenberg blocks if present
         $content = $this->extractDjotContent($content);
 
-        // Only the text before the first "Read more" or page break. WordPress ignores a page break at the start.
-        $content = (string)preg_replace('/^\s*<!--nextpage-->/', '', $content);
-        $content = (string)strstr($content . '<!--more-->', '<!--more', true);
-        $content = (string)strstr($content . '<!--nextpage-->', '<!--nextpage-->', true);
+        // Handle <!-- more --> tag - get content before it
+        if (str_contains($content, '<!--more-->')) {
+            $content = explode('<!--more-->', $content)[0];
+        }
 
         // Convert Djot to HTML (without TOC/permalinks)
         $html = $this->converter->convertExcerpt($content);

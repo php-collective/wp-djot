@@ -32,6 +32,11 @@ class MigrationMarkersTest extends TestCase
         $this->assertSame('ab', trim((new Migrator())->migrateComment(5, true)['converted'] ?? ''));
     }
 
+    private static function block(string $djot): string
+    {
+        return '<!-- wp:wpdjot/djot ' . json_encode(['content' => $djot], JSON_HEX_TAG) . ' /-->';
+    }
+
     #[DataProvider('provideExcerpts')]
     public function testExcerptEndsAtTheFirstMarker(string $content, string $expected): void
     {
@@ -57,6 +62,21 @@ class MigrationMarkersTest extends TestCase
             'more' => ["a\n\n<!--more-->\n\nb", 'a'],
             'more with a text' => ["a\n\n<!--more Read on-->\n\nb", 'a'],
             'page' => ["a\n\n<!--nextpage-->\n\nb", 'a'],
+            'incomplete marker' => ["a `<!--more` b", 'a &lt;!--more b'],
+            'more between blocks' => [
+                self::block('a') . "\n<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->\n" . self::block('b'),
+                'a',
+            ],
+            'page between blocks' => [
+                self::block('a') . "\n<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n" . self::block('b'),
+                'a',
+            ],
+            'page block at the start' => [
+                "<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n" . self::block('a'),
+                'a',
+            ],
+            'code in a block' => [self::block('a `<!--nextpage-->` b'), 'a &lt;!--nextpage--&gt; b'],
+            'more in a block' => [self::block("a\n\n<!--more-->\n\nb"), 'a'],
             'page at the start' => ["<!--nextpage-->\n\na\n\n<!--nextpage-->\n\nb", 'a'],
         ];
     }
@@ -73,6 +93,8 @@ class MigrationMarkersTest extends TestCase
             'more in a paragraph of its own' => ['<p>a</p><p><!--more--></p><p>b</p>', "a\n\n<!--more-->\n\nb"],
             'more in a div' => ['<div><p>a</p><!--more--><p>b</p></div>', "a\n\n<!--more-->\n\nb"],
             'more with Markdown characters' => ['<p>a</p><!--more Read *this*--><p>b</p>', "a\n\n<!--more Read *this*-->\n\nb"],
+            'more with brackets' => ['<p>a</p><!--more [Read on]--><p>b</p>', "a\n\n<!--more [Read on]-->\n\nb"],
+            'more in a shortcode' => ['<p>a</p>[x]<!--more-->[/x]<p>b</p>', "a\n\n[x]<!--more-->[/x]\n\nb"],
             'noteaser, which Djot would print' => ["<p>a</p>\n<!--more--><!--noteaser-->\n<p>b</p>", "a\n\n<!--more-->\n\nb"],
             'pages' => [
                 "<p>a</p>\n<!--nextpage-->\n<p>b</p>\n<!--nextpage-->\n<p>c</p>",

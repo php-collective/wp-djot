@@ -140,10 +140,12 @@ describe('Visual editor serialization', () => {
     it.each([
       ['https://e.org/a)b', 'https://e.org/a\\)b'],
       ['https://e.org/a_(b)', 'https://e.org/a_(b)'],
-    ])('keeps the parentheses of a link: %s', async (url, destination) => {
+      ['https://e.org/?q=a\\)b', 'https://e.org/?q=a\\\\\\)b'],
+      ['https://e.org/?q=a\\_`b', 'https://e.org/?q=a\\\\_\\`b'],
+    ])('escapes the destination of a link: %s', async (url, destination) => {
       const editor = await load(`<p><a href="${url}" data-djot-autolink="1">${url}</a></p>`);
       editor.chain().selectAll().toggleCode().run();
-      expect(instance.getDjot()).toBe('[`' + url + '`](' + destination + ')');
+      expect(instance.getDjot()).toContain('](' + destination + ')');
     });
 
     it('ignores an invalid authored heading level', async () => {

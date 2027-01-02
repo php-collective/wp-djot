@@ -536,7 +536,7 @@ export function serializeToDjot(doc, loadedBlocks = null) {
     }
 
     /**
-     * An unmatched parenthesis would end the destination early.
+     * A backslash escapes, a backtick starts code, and an unmatched parenthesis ends the destination early.
      */
     function linkDestination(href) {
         let depth = 0;
@@ -544,7 +544,7 @@ export function serializeToDjot(doc, loadedBlocks = null) {
             depth += char === '(' ? 1 : char === ')' ? -1 : 0;
             if (depth < 0) break;
         }
-        return depth === 0 ? href : href.replace(/[()]/g, '\\$&');
+        return String(href).replace(depth === 0 ? /[\\`]/g : /[\\`()]/g, '\\$&');
     }
 
     /**

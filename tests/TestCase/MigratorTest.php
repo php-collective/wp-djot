@@ -463,7 +463,7 @@ class MigratorTest extends TestCase
         $result = $this->migrator->migrate(62, true);
 
         $this->assertTrue($result['success']);
-        $this->assertTrue("*test*\n\n```json\n" . $sample . "\n```" === trim($result['converted'] ?? ''));
+        $this->assertTrue(trim($result['converted'] ?? '') === "*test*\n\n```json\n" . $sample . "\n```");
     }
 
     public function testLongAttributesSurviveWithoutJit(): void
@@ -573,6 +573,14 @@ class MigratorTest extends TestCase
                 "<p>**a**</p>\n\n- item\n\n  <!-- editorial -->next",
                 "*a*\n\n- item\n\n  next",
             ],
+            'element behind a fence in a list item' => [
+                "<p>**a**</p>\n\n- ~~~\n  x\n\n<p>out</p>\n\n<!-- editor -->",
+                "*a*\n\n- ~~~\n  x\n\nout",
+            ],
+            'element in a fence in a fence' => [
+                "<p>**a**</p>\n\n~~~html\n    ~~~\n<b>x</b>\n~~~",
+                "*a*\n\n~~~html\n    ~~~\n<b>x</b>\n~~~",
+            ],
             'comment after a comparison' => ["<p>**a**</p>\n\nx<y\n\n<!-- <p>draft</p> -->", "*a*\n\nx<y"],
             'comment between two lines' => ["<p>**a**</p>\n\nText\n<!-- note -->\nmore", "*a*\n\nText\nmore"],
             'comment that starts with more' => ["<p>**a**</p>\n\n<!--More info for editors-->\n\nb", "*a*\n\nb"],
@@ -628,6 +636,17 @@ class MigratorTest extends TestCase
             'plain text' => ["a\n\n<!-- note -->\n\nb", "a\n\n\nb"],
             'markers' => ["**a**\n\n<!--more-->\n\nb\n\n<!--nextpage-->\n\nc", "*a*\n\n<!--more-->\n\nb\n\n<!--nextpage-->\n\nc"],
             'code' => ["**a** `<!-- b -->`\n\n```\n<!-- c -->\n```", "*a* `<!-- b -->`\n\n```\n<!-- c -->\n```"],
+            'two comments around text' => ["<!-- one -->Body\n\nb **c**\n\n<!-- two -->", "Body\n\nb *c*"],
+            'escaped comment' => ['**a** \<!-- b -->', '*a* \<!-- b -->'],
+            'comment tags in code' => ['**a** `<!--` and `-->` b', '*a* `<!--` and `-->` b'],
+            'comment without an end in code' => ['**a** `<!--`', '*a* `<!--`'],
+            'comment with code' => ['**a** <!-- `b` -->c', '*a* c'],
+            'indented code' => ["**a**\n\n    <!-- b -->", "*a*\n\n```\n<!-- b -->\n```"],
+            'indented code in a quote' => ["**a**\n\n>     <!-- b -->", "*a*\n\n> ```\n> <!-- b -->\n> ```"],
+            'indented code in a list' => ["**a**\n\n-     <!-- b -->", "*a*\n\n- ```\n  <!-- b -->\n  ```"],
+            'indented code below a heading' => ["# A\n    <!-- b -->", "# A\n\n```\n<!-- b -->\n```"],
+            'plain code' => ['a `<!-- b -->` <!-- c -->d', 'a `<!-- b -->` d'],
+            'noteaser, which Djot would print' => ["**a**\n\n<!--more--><!--noteaser-->\n\nb", "*a*\n\n<!--more-->\n\nb"],
             'indented code without a comment' => [
                 "**a** <!-- note -->\n\n    <section>",
                 "*a* \n\n```\n<section>\n```",
@@ -665,10 +684,13 @@ class MigratorTest extends TestCase
             'element behind a tab' => ["<p>**a**</p>\n\n\t<div>x</div>", '<div>x</div>'],
             'code in a list item' => ["<p>**a**</p>\n\n- b\n\n      <em>c</em>", '<em>c</em>'],
             'second line of code' => ["<p>**a**</p>\n\n    x\n    <em>c</em>", '<em>c</em>'],
-            'Markdown with a comment that can be code' => ["**a**\n\n    <!-- b -->", '<!-- b -->'],
+            'comment that can start in code' => ['**a** `<!--` b --> c', '<!--` b -->'],
+            'comment that can start in a fence' => ["**a**\n\n~~~\n<!--\n~~~\n\nb\n\n~~~\n-->\n~~~\n\n<!--\n~~~\n-->", '<!--'],
+            'attribute with spaces' => ['**a** <span title= "<!--">b</span> <!-- c -->d', '<!--">b</span> <!-- c -->'],
+            'attribute with an apostrophe' => ['**a** <span title="it\'s > <!--">b</span> -->d', '<!--">b</span> -->'],
             'Markdown with a comment without an end' => ["**a**\n\n<!-- b", '<!-- b'],
             'comment without an end' => ["<p>**a**</p>\n\n<!-- b", '<!-- b'],
-            'comment opener in an attribute' => ['**a** <span title="<!--">b</span> <!-- c -->d', '<span title='],
+            'comment opener in an attribute' => ['**a** <span title="<!--">b</span> <!-- c -->d', '<!--">b</span> <!-- c -->'],
         ];
     }
 

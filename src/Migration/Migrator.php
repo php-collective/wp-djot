@@ -333,16 +333,13 @@ class Migrator
      */
     private function convertMarkup(string $content, array $analysis): string
     {
-        if (!$analysis['has_html'] && str_contains($content, '<!--')) {
-            $content = $this->mixedConverter->removeComments($content, false);
+        if ($analysis['has_html']) {
+            return $analysis['has_markdown'] ? $this->mixedConverter->convert($content) : $this->htmlConverter->convert($content);
         }
 
-        return match (true) {
-            $analysis['has_markdown'] && $analysis['has_html'] => $this->mixedConverter->convert($content),
-            $analysis['has_markdown'] => $this->markdownConverter->convert($content),
-            $analysis['has_html'] => $this->htmlConverter->convert($content),
-            default => $content,
-        };
+        $convert = fn (string $text): string => $analysis['has_markdown'] ? $this->markdownConverter->convert($text) : $text;
+
+        return $convert(str_contains($content, '<!--') ? $this->mixedConverter->removeComments($content, $convert) : $content);
     }
 
     /**

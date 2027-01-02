@@ -9,8 +9,12 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use Closure;
 use Djot\Converter\HtmlToDjot;
 use Djot\Converter\MarkdownToDjot;
+use Djot\DjotConverter;
+use Djot\Node\Inline\Text;
+use Djot\Node\Node;
 use RuntimeException;
 
 /**
@@ -40,12 +44,26 @@ class MixedContentConverter
     private const TAG_REST = '(?:[^<>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
 
     /**
-     * A code block or code span, for the modifiers "ms". Uses the groups 1 and 2.
+     * A code block or code span, for the modifiers "ms". A fence in a quote or list item ends with it.
      *
      * @var string
      */
-    private const CODE = '^[ \t>]*(?:' . self::LIST_ITEM . '[ \t]+)?(`{3,}|~{3,})[^\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
-        . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
+    private const CODE = '^(?:(?<top> {0,3})|(?<quote>[ \t]*>)?[ \t>]*(?<item>' . self::LIST_ITEM . '[ \t]+)?)'
+        . '(?<fence>(?<mark>[`~])\g{mark}{2,})(?!(?<=`)[^\n]*`)[^\n]*+\n'
+        . '(?:(?!' . self::FENCE_END . ')(?(<quote>)(?=[ \t]*>))(?(<item>)(?=[ \t>]|$))[^\n]*+(?:\n|\z))*+(?:' . self::FENCE_END . ')?+'
+        . '|(?<!`)(?<ticks>`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\g{ticks}(?!`))`++)*+\g{ticks}(?!`)';
+
+    /**
+     * @var string
+     */
+    private const FENCE_END = '(?(<top>) {0,3}|[ \t>]*)\g{fence}\g{mark}*+[ \t]*$';
+
+    /**
+     * A comment outside code that WordPress does not read.
+     *
+     * @var string
+     */
+    private const COMMENT = '(?<!\\\\)<!--(?!more\b|nextpage-->|\s*\/?wp:)';
 
     /**
      * @var string
@@ -61,6 +79,11 @@ class MixedContentConverter
      * @var string
      */
     private const LIST_ITEM = '(?:[-*+]|\d{1,9}[.)])';
+
+    /**
+     * @var string
+     */
+    private const MARK = 'WPDJOTCOMMENT';
 
     private string $token = '';
 
@@ -78,48 +101,130 @@ class MixedContentConverter
         $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
         $this->tokens = 0;
 
-        return trim($this->convertFlow($this->removeComments($content, true), 0), "\n");
+        $content = $this->removeComments($content, function (string $marked): string {
+            $this->checkIndentation($marked);
+
+            return $this->convertFlow($marked, 0);
+        });
+        $this->checkIndentation($content);
+
+        return trim($this->convertFlow($content, 0), "\n");
     }
 
     /**
-     * Remove the HTML comments, which Djot would print. Without certainty about what is a comment
-     * and what is code, the content is refused.
+     * Remove the HTML comments, which Djot would print. Only the converted content tells whether a
+     * comment is an example in code, so each one is marked and looked up there.
+     *
+     * @param string $content
+     * @param \Closure(string): string $convert
+     *
+     * @throws \RuntimeException If it is not certain what belongs to a comment
      */
-    public function removeComments(string $content, bool $hasHtml): string
+    public function removeComments(string $content, Closure $convert): string
     {
         $content = str_replace(["\r\n", "\r"], "\n", $content);
-        $mask = static fn (string $text): string => str_replace('<', ' ', $text);
-        // Same length as the content, with the start of each comment but no markup of code and comments
-        $searchable = $this->replace(
-            '/' . self::CODE . '|<!--.*?(?:-->|\z)/ms',
-            fn (array $matches): string => match (true) {
-                !str_starts_with($matches[0], '<!--') => $mask($matches[0]),
-                str_ends_with($matches[0], '-->') => '<' . $mask(substr($matches[0], 1)),
-                default => $this->refuse($matches[0], 0),
-            },
-            $content,
-        );
-        // The start of a comment in an attribute
-        if (preg_match('/<[a-z](?:[^<>"\']++|"[^"<]*+"|\'[^\'<]*+\')*+(?<==)["\'][^<>"\']*+<!--/i', $searchable, $matches, PREG_OFFSET_CAPTURE)) {
-            $this->refuse($content, $matches[0][1]);
+        [$marked, $comments] = $this->markComments($content);
+        if ($comments === []) {
+            return $content;
         }
-        $this->checkIndentation($content, $searchable, $hasHtml ? '/<[a-z\/!]/i' : '/<!--/');
 
-        $comment = '<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->';
+        try {
+            $djot = $convert($marked);
+        } catch (UncertainContentException $exception) {
+            throw $exception->withText(strtr($exception->text, $comments));
+        }
+        $text = $this->collectText((new DjotConverter())->parse($djot));
 
-        return $this->replace(
-            '/' . self::CODE . '|^[ \t]*' . $comment . '[ \t]*(?:\n|\z)|' . $comment . '/ms',
-            static fn (array $matches): string => str_starts_with(ltrim($matches[0], " \t"), '<!--') ? '' : $matches[0],
-            $content,
-        );
+        $kept = [];
+        $offset = 0;
+        foreach ($comments as $mark => $comment) {
+            $start = (int)strpos($marked, $mark, $offset);
+            if (str_contains($djot, $mark) && !str_contains($text, substr($mark, 4, -3))) {
+                $kept[$mark] = $comment;
+            } elseif ($this->canStartInside(substr($marked, $offset, $start - $offset), $comment)) {
+                throw new UncertainContentException(strtr(substr($marked, $start), $comments));
+            }
+            $offset = $start + strlen($mark);
+        }
+
+        $mark = '<!--' . self::MARK . '[0-9a-f]{12}N\d+-->';
+
+        return strtr($this->replace(
+            '/^[ \t]*(' . $mark . ')[ \t]*(?:\n|\z)|(' . $mark . ')/m',
+            static fn (array $matches): string => isset($kept[$matches[2] ?? $matches[1]]) ? $matches[0] : '',
+            $marked,
+        ), $kept);
+    }
+
+    /**
+     * @param string $content
+     *
+     * @return array{string, array<string, string>} The content with marks, and the comments by mark
+     */
+    private function markComments(string $content): array
+    {
+        $comments = [];
+        $key = '<!--' . self::MARK . substr(md5($content), 0, 12) . 'N';
+        $mark = static function (array $matches) use (&$comments, $key): string {
+            $mark = $key . count($comments) . '-->';
+            $comments[$mark] = $matches[0];
+
+            return $mark;
+        };
+        // No comment behind the last end tag has an end
+        $end = strrpos($content, '-->');
+        $end = $end === false ? 0 : $end + 3;
+        $marked = $this->replace('/' . self::COMMENT . '.*?-->/s', $mark, substr($content, 0, $end));
+
+        return [$marked . $this->replace('/' . self::COMMENT . '/', $mark, substr($content, $end)), $comments];
+    }
+
+    /**
+     * Whether a comment can start in code or in an attribute, so that it covers visible text, or has no end.
+     *
+     * @param string $before Text since the previous comment
+     * @param string $comment
+     */
+    private function canStartInside(string $before, string $comment): bool
+    {
+        $inner = substr($comment, 4, -3);
+        if (!str_ends_with($comment, '-->') || str_contains($inner, '<!--') || str_contains($inner, '~~~')) {
+            return true;
+        }
+        if (str_contains($inner, '`')) {
+            $line = substr($before, (int)strrpos("\n" . $before, "\n"));
+            if (str_contains($line, '`') || str_contains($this->replace('/' . self::CODE . '/ms', static fn (): string => '', $inner), '`')) {
+                return true;
+            }
+        }
+        $tag = (string)strrchr($before, '<');
+
+        return preg_match('/^<[a-z][^"\']*=\s*["\']/i', $tag) === 1 && preg_match('/^<[a-z]' . self::TAG_REST . '/i', $tag) !== 1;
+    }
+
+    private function collectText(Node $node): string
+    {
+        $text = $node instanceof Text ? $node->getContent() : '';
+        foreach ($node->getChildren() as $child) {
+            $text .= $this->collectText($child);
+        }
+
+        return $text;
     }
 
     /**
      * Refuse HTML outside of elements that is indented like code. Four spaces after a blank line
      * can be code, but also layout or a part of a list.
+     *
+     * @throws \WpDjot\Migration\UncertainContentException
      */
-    private function checkIndentation(string $content, string $searchable, string $markup): void
+    private function checkIndentation(string $content): void
     {
+        $searchable = $this->replace(
+            '/' . self::CODE . '/ms',
+            static fn (array $matches): string => str_replace('<', ' ', $matches[0]),
+            $content,
+        );
         $elements = $this->findElements($searchable, self::BLOCK_TAGS, true);
         // Columns at which the content of the open list items starts
         $lists = [];
@@ -151,8 +256,8 @@ class MixedContentConverter
                 array_pop($lists);
             }
             if ($indent >= (end($lists) ?: 0) + 4) {
-                if ($canBeCode && preg_match($markup, $line)) {
-                    $this->refuse($content, $start);
+                if ($canBeCode && preg_match('/<[a-z\/!]/i', $line)) {
+                    throw new UncertainContentException(substr($content, $start));
                 }
 
                 continue;
@@ -164,23 +269,13 @@ class MixedContentConverter
         }
     }
 
-    /**
-     * @throws \RuntimeException
-     */
-    private function refuse(string $content, int $offset): never
-    {
-        $line = trim(substr($content, $offset, strcspn($content, "\n", $offset)));
-
-        throw new RuntimeException(
-            'It is not certain whether this is code, a comment or formatted text: "' . preg_replace('/^(.{80}).+$/u', '$1...', $line)
-            . '". Put code in a fenced block, or indent the line by less than four spaces, and migrate again.',
-        );
-    }
-
     private function convertFlow(string $content, int $depth): string
     {
         $blocks = [];
         $hasList = preg_match('/^[ \t>]*' . self::LIST_ITEM . '[ \t]/m', $content) === 1;
+        if ($depth > 0 && !$hasList) {
+            $content = $this->replace('/^[ \t]+(?=<!--' . self::MARK . ')/m', static fn (): string => '', $content);
+        }
         $markdown = '';
         $cursor = 0;
         foreach ($this->findElements($content, self::BLOCK_TAGS, true) as [$start, $end]) {

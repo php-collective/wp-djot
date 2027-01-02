@@ -577,6 +577,10 @@ class MigratorTest extends TestCase
                 "<p>**a**</p>\n\n- ~~~\n  x\n\n<p>out</p>\n\n<!-- editor -->",
                 "*a*\n\n- ~~~\n  x\n\nout",
             ],
+            'element behind a fence below a list item' => [
+                "<p>**a**</p>\n\n- b\n\n  ~~~html\n  <b>c</b>\n    ~~~\n\n<p>out</p>",
+                "*a*\n\n- b\n\n  ~~~html\n  <b>c</b>\n    ~~~\n\nout",
+            ],
             'element in a fence in a fence' => [
                 "<p>**a**</p>\n\n~~~html\n    ~~~\n<b>x</b>\n~~~",
                 "*a*\n\n~~~html\n    ~~~\n<b>x</b>\n~~~",
@@ -642,6 +646,9 @@ class MigratorTest extends TestCase
             'comment without an end in code' => ['**a** `<!--`', '*a* `<!--`'],
             'Markdown between comment tags in code' => ["`<!--` **a**\n\n`-->` <!-- c -->b", "`<!--` *a*\n\n`-->` b"],
             'two comments and a backtick' => ["**a**\n\n<!-- b -->`\t<!-- c -->d", "*a*\n\n\\`\td"],
+            'escaped backslash before a comment' => ['**a** \\\\<!-- b -->c', '*a* \\\\c'],
+            'comment tags in a comment in code' => ["**a**\n\n```\n<!-- <!-- b --> -->\n```", "*a*\n\n```\n<!-- <!-- b --> -->\n```"],
+            'code before a comment with code' => ['**a** `b` <!-- `c` -->d', '*a* `b` d'],
             'comment with code' => ['**a** <!-- `b` -->c', '*a* c'],
             'indented code' => ["**a**\n\n    <!-- b -->", "*a*\n\n```\n<!-- b -->\n```"],
             'indented code in a quote' => ["**a**\n\n>     <!-- b -->", "*a*\n\n> ```\n> <!-- b -->\n> ```"],
@@ -689,6 +696,7 @@ class MigratorTest extends TestCase
             'comment that can start in code' => ['**a** `<!--` b --> c', '<!--` b -->'],
             'comment that can start in a fence' => ["**a**\n\n~~~\n<!--\n~~~\n\nb\n\n~~~\n-->\n~~~\n\n<!--\n~~~\n-->", '<!--'],
             'comment that starts in indented code' => ["**a**\n\n    <!-- b\n\nc -->", '<!-- b'],
+            'indented comment in plain text' => ["a\n\n    <!-- b\n\nc --> d", '<!-- b'],
             'attribute with spaces' => ['**a** <span title= "<!--">b</span> <!-- c -->d', '<!--">b</span> <!-- c -->'],
             'attribute with an apostrophe' => ['**a** <span title="it\'s > <!--">b</span> -->d', '<!--">b</span> -->'],
             'Markdown with a comment without an end' => ["**a**\n\n<!-- b", '<!-- b'],

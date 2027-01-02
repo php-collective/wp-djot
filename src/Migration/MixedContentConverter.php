@@ -48,7 +48,7 @@ class MixedContentConverter
      *
      * @var string
      */
-    private const CODE = '^(?:(?<top> {0,3})|(?<quote>[ \t]*>)?[ \t>]*(?<item>' . self::LIST_ITEM . '[ \t]+)?)'
+    private const CODE = '^(?:(?<top> ?)(?! )|(?<quote>[ \t]*>)?[ \t>]*(?<item>' . self::LIST_ITEM . '[ \t]+)?)'
         . '(?<fence>(?<mark>[`~])\g{mark}{2,})(?!(?<=`)[^\n]*`)[^\n]*+\n'
         . '(?:(?!' . self::FENCE_END . ')(?(<quote>)(?=[ \t]*>))(?(<item>)(?=[ \t>]|$))[^\n]*+(?:\n|\z))*+(?:' . self::FENCE_END . ')?+'
         . '|(?<!`)(?<ticks>`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\g{ticks}(?!`))`++)*+\g{ticks}(?!`)';
@@ -63,7 +63,7 @@ class MixedContentConverter
      *
      * @var string
      */
-    private const COMMENT = '(?<!\\\\)<!--(?!more\b|nextpage-->|\s*\/?wp:)';
+    private const COMMENT = '(?<!\\\\)(?:\\\\\\\\)*+\K<!--(?!more\b|nextpage-->|\s*\/?wp:)';
 
     /**
      * @var string
@@ -140,14 +140,14 @@ class MixedContentConverter
             try {
                 $djot = $convert($marked);
             } catch (UncertainContentException $exception) {
-                throw new UncertainContentException(strtr($exception->text, $comments + $literals));
+                throw new UncertainContentException(strtr(strtr($exception->text, $comments), $literals));
             }
-            $inCode = $this->findMarksInCode($djot);
-            $visible = array_diff_key($literals, $inCode);
+            [$inCode, $inText] = $this->findMarks($djot);
+            $visible = array_intersect_key($literals, $inText);
             foreach ($visible as $mark => $tag) {
                 $partner = strtr($mark, 'LR', 'RL');
                 if ($tag === '-->' && !isset($visible[$partner])) {
-                    throw new UncertainContentException(strtr((string)strstr($marked, $partner), $comments + $literals));
+                    throw new UncertainContentException(strtr(strtr((string)strstr($marked, $partner), $comments), $literals));
                 }
                 if (isset($literals[$partner])) {
                     $visible[$partner] = $literals[$partner];
@@ -168,7 +168,7 @@ class MixedContentConverter
      *
      * @param string $marked
      * @param array<string, string> $comments
-     * @param array<string, true> $inCode
+     * @param array<string, int> $inCode
      * @param string $key
      * @param array<string, string> $literals
      *
@@ -191,7 +191,7 @@ class MixedContentConverter
                     $kept[$mark] = $start . substr($comment, 4, -3) . $end;
                 }
             } elseif ($this->canStartInside(substr($marked, $offset, $position - $offset), $comment)) {
-                throw new UncertainContentException(strtr(substr($marked, $position), $comments + $literals));
+                throw new UncertainContentException(strtr(strtr(substr($marked, $position), $comments), $literals));
             }
             $offset = $position + strlen($mark);
         }
@@ -206,15 +206,15 @@ class MixedContentConverter
     }
 
     /**
-     * @return array<string, true> The marks that Djot prints, but not as text
+     * @return array{array<string, int>, array<string, int>} The marks that Djot prints in code, and as text
      */
-    private function findMarksInCode(string $djot): array
+    private function findMarks(string $djot): array
     {
         $pattern = '/' . self::MARK . '[0-9a-f]{12}P\d+[NLR]\d+E/';
         preg_match_all($pattern, $djot, $all);
         preg_match_all($pattern, $this->collectText((new DjotConverter())->parse($djot)), $text);
 
-        return array_fill_keys(array_diff($all[0], $text[0]), true);
+        return [array_flip(array_diff($all[0], $text[0])), array_flip($text[0])];
     }
 
     /**
@@ -254,13 +254,18 @@ class MixedContentConverter
         }
         if (str_contains($inner, '`')) {
             $line = substr($before, (int)strrpos("\n" . $before, "\n"));
-            if (str_contains($line, '`') || str_contains($this->replace('/' . self::CODE . '/ms', static fn (): string => '', $inner), '`')) {
+            if (str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
                 return true;
             }
         }
         $tag = (string)strrchr($before, '<');
 
         return preg_match('/^<[a-z][^"\']*=\s*["\']/i', $tag) === 1 && preg_match('/^<[a-z]' . self::TAG_REST . '/i', $tag) !== 1;
+    }
+
+    private function removeCode(string $text): string
+    {
+        return $this->replace('/' . self::CODE . '/ms', static fn (): string => '', $text);
     }
 
     private function collectText(Node $node): string
@@ -279,7 +284,7 @@ class MixedContentConverter
      *
      * @throws \WpDjot\Migration\UncertainContentException
      */
-    private function checkIndentation(string $content): void
+    public function checkIndentation(string $content): void
     {
         $searchable = $this->replace(
             '/' . self::CODE . '/ms',

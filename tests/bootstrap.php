@@ -75,6 +75,15 @@ if (!function_exists('add_metadata')) {
     }
 }
 
+if (!function_exists('delete_metadata')) {
+    function delete_metadata(string $type, int $id, string $key): bool
+    {
+        unset($GLOBALS[$type === 'comment' ? 'wp_test_comment_meta' : 'wp_test_meta'][$id][$key]);
+
+        return true;
+    }
+}
+
 if (!function_exists('metadata_exists')) {
     function metadata_exists(string $type, int $id, string $key): bool
     {

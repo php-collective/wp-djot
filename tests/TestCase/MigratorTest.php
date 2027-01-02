@@ -466,6 +466,22 @@ class MigratorTest extends TestCase
         $this->assertTrue("*test*\n\n```json\n" . $sample . "\n```" === trim($result['converted'] ?? ''));
     }
 
+    public function testLongAttributesSurviveWithoutJit(): void
+    {
+        $jit = (string)ini_get('pcre.jit');
+        ini_set('pcre.jit', '0');
+        try {
+            $this->createPost(63, '<p>**Hello** <img src=data:image/png;base64,' . str_repeat('A', 1_100_000) . '> trailing.</p>');
+            $result = $this->migrator->migrate(63, true);
+        } finally {
+            ini_set('pcre.jit', $jit);
+        }
+
+        $this->assertTrue($result['success']);
+        $this->assertStringStartsWith('*Hello*', $result['converted'] ?? '');
+        $this->assertStringEndsWith('trailing.', trim($result['converted'] ?? ''));
+    }
+
     public function testMigrationAndRollbackKeepBackslashes(): void
     {
         global $wp_test_posts, $wp_test_comments;
@@ -548,6 +564,22 @@ class MigratorTest extends TestCase
             'comments' => [
                 "<p>**a**</p>\n\n<!-- editorial\n\nnote -->\n\n<!--more-->\n\nb `<!-- c -->`",
                 "*a*\n\n<!--more-->\n\nb `<!-- c -->`",
+            ],
+            'comment opener in an attribute' => [
+                '**a** <span title="<!--">Visible text</span> <!-- note -->after',
+                '*a* [Visible text]{title="<!--"} after',
+            ],
+            'comment in indented code' => [
+                "<p>**test**</p>\n\n    <!-- example -->",
+                "*test*\n\n```\n<!-- example -->\n```",
+            ],
+            'indented comment in a div' => [
+                "<div>\n    <p>**a**</p>\n\n    <!-- note -->\n    <p>b</p>\n</div>",
+                "*a*\n\nb",
+            ],
+            'missing end tag around an element' => [
+                '<div><div>**text**</div><p>More **test**</p>',
+                "*text*\n\nMore *test*",
             ],
             'elements without a Djot form' => ["**news**\n\n<section><p>Detail</p></section>", "*news*\n\nDetail"],
             'pipe in a table cell' => [

@@ -183,7 +183,7 @@ class Migrator
         ], true);
 
         if (is_wp_error($result)) {
-            delete_post_meta($postId, $this->backupMetaKey);
+            delete_metadata('post', $postId, $this->backupMetaKey);
 
             return [
                 'success' => false,
@@ -225,7 +225,8 @@ class Migrator
         }
 
         // Remove backup after successful rollback
-        delete_post_meta($postId, $backup['key']);
+        // delete_post_meta() would use the parent of a revision
+        delete_metadata('post', $postId, $backup['key']);
 
         return [
             'success' => true,

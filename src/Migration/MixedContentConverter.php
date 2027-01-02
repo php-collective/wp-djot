@@ -37,7 +37,7 @@ class MixedContentConverter
      *
      * @var string
      */
-    private const TAG_REST = '(?:[^>"\']|"[^"]*"|\'[^\']*\')*+>';
+    private const TAG_REST = '(?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+>';
 
     /**
      * A code block or code span, for the modifiers "ms". Uses the groups 1 and 2.
@@ -78,17 +78,19 @@ class MixedContentConverter
         $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
         $this->tokens = 0;
 
-        $content = $this->replace(
-            '/' . self::CODE . '|<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->/ms',
-            static fn (array $matches): string => str_starts_with($matches[0], '<!--') ? '' : $matches[0],
-            str_replace(["\r\n", "\r"], "\n", $content),
-        );
-
-        return trim($this->convertFlow($content, 0), "\n");
+        return trim($this->convertFlow(str_replace(["\r\n", "\r"], "\n", $content), 0), "\n");
     }
 
     private function convertFlow(string $content, int $depth): string
     {
+        // Indented code exists only outside of elements
+        $indentedCode = $depth === 0 ? '|^[ \t]*\n(?:(?: {4}|\t)[^\n]*+(?:\n|\z))++' : '';
+        $content = $this->replace(
+            '/' . self::CODE . $indentedCode . '|<\/?[a-z]' . self::TAG_REST . '|(?:^[ \t]+)?<!--(?!more\b|noteaser-->|nextpage-->|\s*\/?wp:).*?-->/msi',
+            static fn (array $matches): string => str_starts_with(ltrim($matches[0], " \t"), '<!--') ? '' : $matches[0],
+            $content,
+        );
+
         $blocks = [];
         $hasList = preg_match('/^[ \t>]*' . self::LIST_ITEM . '[ \t]/m', $content) === 1;
         $markdown = '';
@@ -137,7 +139,8 @@ class MixedContentConverter
 
         if ($depth < self::MAX_DEPTH && preg_match('/^<(' . self::CONTAINER_TAGS . ')\b' . self::TAG_REST . '/i', $html, $matches)) {
             $closeStart = (int)strripos($html, '</' . $matches[1]);
-            $converted = $closeStart >= strlen($matches[0]) ? $this->convertContainer(
+            $isClosed = $closeStart >= strlen($matches[0]) && strpos($html, '>', $closeStart) === strlen($html) - 1;
+            $converted = $isClosed ? $this->convertContainer(
                 $matches[0],
                 substr($html, strlen($matches[0]), $closeStart - strlen($matches[0])),
                 substr($html, $closeStart),
@@ -152,7 +155,8 @@ class MixedContentConverter
         $literal = 0;
         $tables = 0;
         $result = '';
-        foreach (preg_split('/(<\/?[a-z]' . self::TAG_REST . '|<[^>]*>)/i', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $index => $part) {
+        $parts = preg_split('/(<\/?[a-z]' . self::TAG_REST . '|<[^>]*+>)/i', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($parts ?: throw new RuntimeException(preg_last_error_msg()) as $index => $part) {
             if ($index % 2 === 1) {
                 if (preg_match('/^<(\/?)(?:' . self::LITERAL_TAGS . ')\b/i', $part, $matches)) {
                     $literal = max(0, $literal + ($matches[1] === '' ? 1 : -1));
@@ -280,6 +284,8 @@ class MixedContentConverter
      * @param string $names Pattern of the tag names
      * @param bool $blocks Whether an element can span blank lines. Without an end tag, it ends at the next one.
      *
+     * @throws \RuntimeException
+     *
      * @return list<array{int, int, int, int}> Start, end, end of the start tag, start of the end tag
      */
     private function findElements(string $content, string $names, bool $blocks): array
@@ -289,7 +295,9 @@ class MixedContentConverter
             static fn (array $matches): string => str_replace('<', ' ', $matches[0]),
             $content,
         );
-        preg_match_all('/<(\/?)(' . $names . ')\b' . self::TAG_REST . '/i', $hidden, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        if (preg_match_all('/<(\/?)(' . $names . ')\b' . self::TAG_REST . '/i', $hidden, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false) {
+            throw new RuntimeException(preg_last_error_msg());
+        }
 
         // Pair the tags in one pass: open[name] holds the indexes of the start tags still open.
         $ends = [];

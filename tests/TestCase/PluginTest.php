@@ -185,6 +185,27 @@ class PluginTest extends TestCase
         ];
     }
 
+    public function testEndTagInCodeDoesNotTurnALinkIntoAShortcode(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent('[djot](/docs) `[/djot]` and [djot]*hi*[/djot]'));
+
+        $this->assertStringContainsString('<a href="/docs">djot</a>', $html);
+        $this->assertStringContainsString('<code>[/djot]</code> and [djot]*hi*[/djot]', $html);
+    }
+
+    public function testShortcodeAtTheEdgeOfALink(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("[see [djot]*x*[/djot]](/a)\n\n[[djot]*y*[/djot] z](/b)\n\n[w [djot]*x*[/djot]]{.k}"));
+
+        $this->assertStringContainsString('<a href="/a">see [djot]*x*[/djot]</a>', $html);
+        $this->assertStringContainsString('<a href="/b">[djot]*y*[/djot] z</a>', $html);
+        $this->assertStringContainsString('<span class="k">w [djot]*x*[/djot]</span>', $html);
+    }
+
     public function testLinkNamedLikeTheShortcodeStaysALink(): void
     {
         $plugin = $this->pluginWith([]);

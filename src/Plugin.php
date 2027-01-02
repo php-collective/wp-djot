@@ -266,11 +266,14 @@ class Plugin
         $link = '\[' . $name . '\](?:\([^\s()]+\)|\{[^{}\n]+\})'
             . '(?!(?:[^\[]++|\[(?!/?' . $name . '[\s\]]))*+\[/' . $name . '\])';
         // Same length, so the offsets fit the content
-        $searchable = preg_replace_callback(
-            '#' . self::CODE_PATTERN . '|' . $link . '#ms',
-            static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
-            $content,
-        ) ?? $content;
+        $searchable = $content;
+        foreach ([self::CODE_PATTERN, $link] as $pattern) {
+            $searchable = preg_replace_callback(
+                '#' . $pattern . '#ms',
+                static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
+                $searchable,
+            ) ?? $searchable;
+        }
         preg_match_all('/' . get_shortcode_regex([$tag]) . '/s', $searchable, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
         $key = 'WPDJOTSHORTCODE' . substr(md5($content), 0, 12) . 'N';
@@ -279,10 +282,15 @@ class Plugin
         foreach ($matches as $match) {
             [$text, $offset] = $match[0];
             $hasBody = ($match[5][1] ?? -1) >= 0;
-            $isEscaped = $match[1][0] === '[' && ($match[6][0] ?? '') === ']';
+            $before = strlen($match[1][0]);
+            $after = strlen($match[6][0] ?? '');
+            $isEscaped = $before + $after === 2;
             if (!$hasBody || $isEscaped) {
                 continue;
             }
+            // A single outer bracket belongs to the text around the shortcode
+            $offset += $before;
+            $length = strlen($text) - $before - $after;
             // The text of a heading becomes its id
             $lineBreak = strrpos($content, "\n", $offset - strlen($content));
             $lineStart = $lineBreak === false ? 0 : $lineBreak + 1;
@@ -290,9 +298,9 @@ class Plugin
                 continue;
             }
             $placeholder = $key . $this->shortcodeCount++ . 'MARK';
-            $this->shortcodes[$placeholder] = substr($content, $offset, strlen($text));
+            $this->shortcodes[$placeholder] = substr($content, $offset, $length);
             $result .= substr($content, $cursor, $offset - $cursor) . $placeholder;
-            $cursor = $offset + strlen($text);
+            $cursor = $offset + $length;
         }
 
         return $result . substr($content, $cursor);

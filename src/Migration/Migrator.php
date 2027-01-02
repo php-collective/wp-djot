@@ -338,14 +338,16 @@ class Migrator
         }
 
         if (str_contains($content, '<!--')) {
-            $content = $this->mixedConverter->removeComments($content, function (string $marked) use ($analysis): string {
+            $convert = function (string $text) use ($analysis): string {
                 if ($analysis['has_markdown']) {
-                    return $this->markdownConverter->convert($marked);
+                    return $this->markdownConverter->convert($text);
                 }
-                $this->mixedConverter->checkIndentation($marked);
+                $this->mixedConverter->checkIndentation($text);
 
-                return $marked;
-            });
+                return $text;
+            };
+
+            return $convert($this->mixedConverter->removeComments($content, $convert));
         }
 
         return $analysis['has_markdown'] ? $this->markdownConverter->convert($content) : $content;

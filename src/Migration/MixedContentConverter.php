@@ -56,7 +56,7 @@ class MixedContentConverter
     /**
      * @var string
      */
-    private const FENCE_END = '(?(<quote>)[ \t>]*|(?: {0,3}|\g{indent}(?(<item>)[ \t]{0,6}| {0,3})))\g{fence}\g{mark}*+[ \t]*$';
+    private const FENCE_END = '(?(<quote>)[ \t>]*|(?: {0,3}|\g{indent}(?(<item>)[ \t]{0,8}| {0,3})))\g{fence}\g{mark}*+[ \t]*$';
 
     /**
      * A comment outside code that WordPress does not read.
@@ -254,7 +254,7 @@ class MixedContentConverter
         }
         if (str_contains($inner, '`')) {
             $line = substr($before, (int)strrpos("\n" . $before, "\n"));
-            if (str_contains($line . $inner, '\\`') || str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
+            if (str_contains($line . ' ' . $inner, '\\`') || str_contains($this->removeCode($line) . $this->removeCode($inner), '`')) {
                 return true;
             }
         }

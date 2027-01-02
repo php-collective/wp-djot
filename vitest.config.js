@@ -24,6 +24,7 @@ export default defineConfig({
       'https://esm.sh/@tiptap/extension-bullet-list@2': '@tiptap/extension-bullet-list',
       'https://esm.sh/@tiptap/extension-ordered-list@2': '@tiptap/extension-ordered-list',
       'https://esm.sh/@tiptap/extension-list-item@2': '@tiptap/extension-list-item',
+      'https://esm.sh/@tiptap/extension-placeholder@2': '@tiptap/extension-placeholder',
     },
   },
 });

@@ -276,8 +276,23 @@ export const DjotKit = Extension.create({
                 ...this.options.table,
             }));
             extensions.push(TableRow.configure(this.options.tableRow ?? {}));
-            extensions.push(TableCell.configure(this.options.tableCell ?? {}));
-            extensions.push(TableHeader.configure(this.options.tableHeader ?? {}));
+            const withAlign = extension => extension.extend({
+                addAttributes() {
+                    return {
+                        ...this.parent?.(),
+                        align: {
+                            default: null,
+                            parseHTML: element => element.style.textAlign || null,
+                            renderHTML: attributes => {
+                                if (!attributes.align) return {};
+                                return { style: 'text-align: ' + attributes.align };
+                            },
+                        },
+                    };
+                },
+            });
+            extensions.push(withAlign(TableCell).configure(this.options.tableCell ?? {}));
+            extensions.push(withAlign(TableHeader).configure(this.options.tableHeader ?? {}));
         }
 
         // Task list extensions - extend to match PHP output format

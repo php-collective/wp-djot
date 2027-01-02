@@ -109,10 +109,13 @@
             const [ editorMode, setEditorMode ] = useState( initialMode ); // 'write' | 'visual' | 'preview'
             const previousModeRef = useRef( initialMode ); // Track mode before preview (ref avoids closure issues)
             const [ isLoading, setIsLoading ] = useState( false );
-            const [ visualEditorInstance, setVisualEditorInstance ] = useState( null );
             const [ isVisualLoading, setIsVisualLoading ] = useState( false );
             const visualEditorRef = useRef( null );
-            const pendingDjotContent = useRef( null );
+            const visualEditorInstance = useRef( null );
+            // The block content the visual editor currently stands for, null outside visual mode
+            const visualContent = useRef( null );
+            const visualLossAccepted = useRef( false );
+            const [ visualReload, setVisualReload ] = useState( 0 );
             const [ showLinkModal, setShowLinkModal ] = useState( false );
             const [ showImageModal, setShowImageModal ] = useState( false );
             const [ showTableModal, setShowTableModal ] = useState( false );
@@ -151,45 +154,8 @@
                 className: 'wpdjot-block',
             } );
 
-            // Helper to get visual editor instance reliably
-            // Uses React state if available, falls back to global instance
             function getVisualEditor() {
-                if ( visualEditorInstance ) {
-                    return visualEditorInstance;
-                }
-                // Fallback to global instance if React state is stale
-                if ( window.WpDjotVisualEditor && window.WpDjotVisualEditor.getEditor() ) {
-                    var editor = window.WpDjotVisualEditor.getEditor();
-                    // Return a compatible interface
-                    return {
-                        editor: editor,
-                        commands: {
-                            bold: function() { return editor.chain().focus().toggleBold().run(); },
-                            italic: function() { return editor.chain().focus().toggleItalic().run(); },
-                            code: function() { return editor.chain().focus().toggleCode().run(); },
-                            highlight: function() { return editor.chain().focus().toggleHighlight().run(); },
-                            strikethrough: function() { return editor.chain().focus().toggleStrike().run(); },
-                            superscript: function() { return editor.chain().focus().toggleSuperscript().run(); },
-                            subscript: function() { return editor.chain().focus().toggleSubscript().run(); },
-                            djotInsert: function() { return editor.chain().focus().toggleDjotInsert().run(); },
-                            djotDelete: function() { return editor.chain().focus().toggleDjotDelete().run(); },
-                            heading: function( level ) { return editor.chain().focus().toggleHeading( { level: level } ).run(); },
-                            blockquote: function() { return editor.chain().focus().toggleBlockquote().run(); },
-                            bulletList: function() { return editor.chain().focus().toggleBulletList().run(); },
-                            orderedList: function() { return editor.chain().focus().toggleOrderedList().run(); },
-                            taskList: function() { return editor.chain().focus().toggleTaskList().run(); },
-                            codeBlock: function() { return editor.chain().focus().toggleCodeBlock().run(); },
-                            horizontalRule: function() { return editor.chain().focus().setHorizontalRule().run(); },
-                            link: function( href ) { return href ? editor.chain().focus().setLink( { href: href } ).run() : editor.chain().focus().unsetLink().run(); },
-                            image: function( src, alt ) { return editor.chain().focus().setImage( { src: src, alt: alt } ).run(); },
-                            table: function( rows, cols ) { return editor.chain().focus().insertTable( { rows: rows, cols: cols, withHeaderRow: true } ).run(); },
-                            djotDiv: function( className ) { return editor.chain().focus().setDjotDiv( { class: className } ).run(); },
-                            djotSpan: function( className ) { return editor.chain().focus().setDjotSpan( { class: className } ).run(); },
-                            djotFootnote: function( label ) { return editor.chain().focus().insertDjotFootnote( { label: label } ).run(); },
-                        },
-                    };
-                }
-                return null;
+                return visualEditorInstance.current;
             }
 
             // Track selection in textarea and check if in table
@@ -323,6 +289,12 @@
 
             // Handle external content changes (undo/redo) - position cursor at change location
             useEffect( function() {
+                // Undo, or another writer, replaced the content below the visual editor
+                if ( visualContent.current !== null && visualContent.current !== ( content || '' ) ) {
+                    setIsVisualLoading( true );
+                    setVisualReload( function( count ) { return count + 1; } );
+                }
+
                 if ( isInternalChange.current ) {
                     isInternalChange.current = false;
                     previousContent.current = content || '';
@@ -1600,7 +1572,8 @@
             // Keyboard shortcuts for visual mode
             // Tiptap has different default shortcuts, so we add custom ones to match write mode
             useEffect( function() {
-                if ( editorMode !== 'visual' ) return;
+                var container = visualEditorRef.current;
+                if ( editorMode !== 'visual' || ! container ) return;
 
                 function handleVisualKeyDown( e ) {
                     var visualEditor = getVisualEditor();
@@ -1609,6 +1582,12 @@
 
                     var isMod = e.ctrlKey || e.metaKey;
                     if ( ! isMod ) return;
+
+                    // Undone or redone by the visual editor: Gutenberg must not undo another step
+                    if ( e.defaultPrevented && [ 'z', 'y' ].includes( e.key.toLowerCase() ) ) {
+                        e.stopPropagation();
+                        return;
+                    }
 
                     var handled = false;
 
@@ -1643,21 +1622,14 @@
                     }
                 }
 
-                document.addEventListener( 'keydown', handleVisualKeyDown );
+                container.addEventListener( 'keydown', handleVisualKeyDown );
                 return function() {
-                    document.removeEventListener( 'keydown', handleVisualKeyDown );
+                    container.removeEventListener( 'keydown', handleVisualKeyDown );
                 };
             }, [ editorMode ] );
 
-            // Switch to write mode, syncing content from visual editor if needed
+            // Switch to write mode
             function switchToWriteMode() {
-                if ( editorMode === 'visual' && visualEditorInstance ) {
-                    // Get Djot content from visual editor before switching
-                    var djotContent = visualEditorInstance.getDjot();
-                    if ( djotContent !== content ) {
-                        setAttributes( { content: djotContent } );
-                    }
-                }
                 setEditorMode( 'write' );
             }
 
@@ -1669,13 +1641,6 @@
 
             // Switch to preview mode
             function switchToPreviewMode() {
-                // If coming from visual mode, sync content first
-                if ( editorMode === 'visual' && visualEditorInstance ) {
-                    var djotContent = visualEditorInstance.getDjot();
-                    if ( djotContent !== content ) {
-                        setAttributes( { content: djotContent } );
-                    }
-                }
                 // Save current mode before switching to preview
                 if ( editorMode !== 'preview' ) {
                     previousModeRef.current = editorMode;
@@ -1694,8 +1659,26 @@
 
             // Initialize visual editor when switching to visual mode
             useEffect( function() {
-                if ( editorMode !== 'visual' ) return;
+                if ( editorMode !== 'visual' ) {
+                    visualLossAccepted.current = false;
+                    return;
+                }
                 if ( ! visualEditorRef.current ) return;
+
+                var source = content || '';
+                var baseline = null;
+                var instance = null;
+                var isCancelled = false;
+                visualContent.current = source;
+
+                // Not debounced: a save right after a keystroke has to include it
+                function onVisualChange( djotContent ) {
+                    // Back to the loaded document: restore the authored source, not its serialized form
+                    var newContent = djotContent === baseline ? source : djotContent;
+                    if ( isCancelled || newContent === visualContent.current ) return;
+                    visualContent.current = newContent;
+                    setAttributes( { content: newContent } );
+                }
 
                 // Load the visual editor module
                 async function loadVisualEditor() {
@@ -1710,6 +1693,7 @@
                             } );
                             htmlContent = response.html || '<p></p>';
                         }
+                        if ( isCancelled ) return;
 
                         // Load the visual editor module (cache-bust with version)
                         var baseUrl = window.wpdjotBlockData ? window.wpdjotBlockData.assetsUrl : '/wp-content/plugins/djot-markup/assets/';
@@ -1717,19 +1701,20 @@
                         var module = await import( baseUrl + 'js/tiptap/visual-editor.js' + cacheBust );
 
                         // Initialize the editor
-                        var instance = await module.initVisualEditor(
+                        if ( isCancelled ) return;
+                        instance = await module.initVisualEditor(
                             visualEditorRef.current,
                             htmlContent,
-                            function( djotContent ) {
-                                // Store pending content update (debounced sync)
-                                pendingDjotContent.current = djotContent;
-                            }
+                            onVisualChange
                         );
+                        if ( isCancelled ) {
+                            instance.destroy();
+                            return;
+                        }
+                        baseline = instance.getDjot();
 
                         // Check for round-trip data loss before proceeding
-                        if ( content ) {
-                            var roundTrippedContent = instance.getDjot();
-
+                        if ( content && ! visualLossAccepted.current ) {
                             // Normalize both for comparison (ignore whitespace differences)
                             function normalizeForComparison( djot ) {
                                 if ( ! djot ) return '';
@@ -1749,9 +1734,9 @@
                             }
 
                             function normalizeTableSeparators( djot ) {
-                                return djot.replace( /^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*$/gm, function( line ) {
-                                    var cells = line.split( '|' ).length - 2;
-                                    return '| ' + Array( cells ).fill( '---' ).join( ' | ' ) + ' |';
+                                // With a space before the dashes the parser reads a data row, so that form stays as it is
+                                return djot.replace( /^\|(?::?-+:?[ \t]*\|)+[ \t]*$/gm, function( line ) {
+                                    return line.replace( /-+/g, '---' ).replace( /[ \t]+/g, '' );
                                 } );
                             }
 
@@ -1838,7 +1823,7 @@
                             }
 
                             var originalNormalized = normalizeForComparison( content );
-                            var roundTrippedNormalized = normalizeForComparison( roundTrippedContent );
+                            var roundTrippedNormalized = normalizeForComparison( baseline );
 
                             if ( originalNormalized !== roundTrippedNormalized ) {
                                 // Compute diff and show modal
@@ -1851,9 +1836,10 @@
                             }
                         }
 
-                        setVisualEditorInstance( instance );
+                        visualEditorInstance.current = instance;
                         setIsVisualLoading( false );
                     } catch ( error ) {
+                        if ( isCancelled ) return;
                         console.error( 'Failed to load visual editor:', error );
                         setIsVisualLoading( false );
                         setEditorMode( 'write' ); // Fall back to write mode
@@ -1864,12 +1850,15 @@
 
                 return function() {
                     // Cleanup visual editor when leaving visual mode
-                    if ( visualEditorInstance ) {
-                        visualEditorInstance.destroy();
-                        setVisualEditorInstance( null );
+                    isCancelled = true;
+                    if ( instance ) {
+                        instance.destroy();
                     }
+                    visualEditorInstance.current = null;
+                    pendingVisualEditorInstance.current = null;
+                    visualContent.current = null;
                 };
-            }, [ editorMode ] );
+            }, [ editorMode, visualReload ] );
 
             function onChangeContent( newContent ) {
                 isInternalChange.current = true;
@@ -2595,11 +2584,7 @@
                     {
                         title: __( 'Visual Editor Warning', 'djot-markup' ),
                         onRequestClose: function() {
-                            // Cancel - destroy pending instance and go back to write mode
-                            if ( pendingVisualEditorInstance.current ) {
-                                pendingVisualEditorInstance.current.destroy();
-                                pendingVisualEditorInstance.current = null;
-                            }
+                            // Cancel - go back to write mode, which destroys the pending instance
                             setShowDiffModal( false );
                             setDiffData( null );
                             setIsVisualLoading( false );
@@ -2658,8 +2643,9 @@
                             onClick: function() {
                                 // Proceed - activate the pending editor
                                 if ( pendingVisualEditorInstance.current ) {
-                                    setVisualEditorInstance( pendingVisualEditorInstance.current );
+                                    visualEditorInstance.current = pendingVisualEditorInstance.current;
                                     pendingVisualEditorInstance.current = null;
+                                    visualLossAccepted.current = true;
                                 }
                                 setShowDiffModal( false );
                                 setDiffData( null );
@@ -2669,11 +2655,7 @@
                         wp.element.createElement( Button, {
                             variant: 'secondary',
                             onClick: function() {
-                                // Cancel - destroy pending instance and go back to write mode
-                                if ( pendingVisualEditorInstance.current ) {
-                                    pendingVisualEditorInstance.current.destroy();
-                                    pendingVisualEditorInstance.current = null;
-                                }
+                                // Cancel - go back to write mode, which destroys the pending instance
                                 setShowDiffModal( false );
                                 setDiffData( null );
                                 setIsVisualLoading( false );

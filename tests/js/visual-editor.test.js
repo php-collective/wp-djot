@@ -1,0 +1,130 @@
+/**
+ * Visual editor: what an edit writes back to the Djot source.
+ *
+ * Uses the shipped DjotKit and the HTML djot-php renders for the editor.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { initVisualEditor } from '../../assets/js/tiptap/visual-editor.js';
+
+describe('Visual editor serialization', () => {
+  let container;
+  let instance;
+
+  beforeEach(() => {
+    container = document.body.appendChild(document.createElement('div'));
+  });
+
+  afterEach(() => {
+    instance?.destroy();
+    instance = null;
+    container.remove();
+  });
+
+  async function load(html, onChange) {
+    instance = await initVisualEditor(container, html, onChange);
+    return instance.editor;
+  }
+
+  const paragraph = '<p data-djot-src="Before" data-djot-plain="Before">Before</p>';
+
+  describe('code blocks', () => {
+    const code = '<pre data-djot-src="~~~~ php {1}&#10;old&#10;~~~~"><code class="language-php">old</code></pre>';
+
+    it('keeps the source of an unchanged block', async () => {
+      await load(code + paragraph);
+      expect(instance.getDjot()).toBe('~~~~ php {1}\nold\n~~~~\n\nBefore');
+    });
+
+    it('saves edited code inside the original fence', async () => {
+      const editor = await load(code);
+      editor.commands.insertContentAt({ from: 1, to: 4 }, 'new');
+      expect(instance.getDjot()).toBe('~~~~ php {1}\nnew\n~~~~');
+    });
+
+    it('lengthens the fence when the new code contains it', async () => {
+      const editor = await load(code);
+      editor.commands.insertContentAt({ from: 1, to: 4 }, '~~~~');
+      expect(instance.getDjot()).toBe('~~~~~ php {1}\n~~~~\n~~~~~');
+    });
+
+    it('returns to the original source after an undo', async () => {
+      const editor = await load(code);
+      editor.commands.insertContentAt({ from: 1, to: 4 }, 'new');
+      editor.commands.undo();
+      expect(instance.getDjot()).toBe('~~~~ php {1}\nold\n~~~~');
+    });
+
+    it('keeps a code block and a second paragraph inside their list item', async () => {
+      await load('<ul><li><p>a</p><p>b</p></li><li><p>c</p>' + code + '</li></ul>');
+      expect(instance.getDjot()).toBe('- a\n\n  b\n\n- c\n\n  ~~~~ php {1}\n  old\n  ~~~~');
+    });
+  });
+
+  describe('formatting without a text change', () => {
+    it.each([
+      ['toggleBold', '*Before*'],
+      ['toggleItalic', '_Before_'],
+      ['toggleStrike', '{-Before-}'],
+      ['toggleBulletList', '- Before'],
+      ['toggleCodeBlock', '```\nBefore\n```'],
+    ])('%s', async (command, expected) => {
+      const editor = await load(paragraph);
+      editor.chain().selectAll()[command]().run();
+      expect(instance.getDjot()).toBe(expected);
+    });
+
+    it('turns a paragraph into a heading', async () => {
+      const editor = await load(paragraph);
+      editor.commands.toggleHeading({ level: 2 });
+      expect(instance.getDjot()).toBe('## Before');
+    });
+
+    it('wraps a run with inner formatting once', async () => {
+      const editor = await load('<p data-djot-src="Call _x_ or [y](/z) now" data-djot-plain="Call x or y now">Call <em>x</em> or <a href="/z">y</a> now</p>');
+      editor.chain().selectAll().toggleBold().run();
+      expect(instance.getDjot()).toBe('*Call _x_ or [y](/z) now*');
+    });
+
+    it('uses braces when the marked text ends in a space', async () => {
+      const editor = await load('<p data-djot-src="one two" data-djot-plain="one two">one two</p>');
+      editor.chain().setTextSelection({ from: 1, to: 5 }).toggleBold().run();
+      expect(instance.getDjot()).toBe('{*one *}two');
+    });
+  });
+
+  describe('tables', () => {
+    it('keeps headers, alignment and separator widths', async () => {
+      await load('<table data-djot-col-widths="5,6"><tr><th style="text-align: left;">City</th><th style="text-align: right;">Count</th></tr><tr><td style="text-align: left;">Zürich</td><td style="text-align: right;">3</td></tr></table>');
+      expect(instance.getDjot()).toBe('| City | Count |\n|:-----|------:|\n| Zürich | 3 |');
+    });
+
+    it('does not invent a header row', async () => {
+      await load('<table><tr><td>a</td><td>b</td></tr></table>');
+      expect(instance.getDjot()).toBe('| a | b |');
+    });
+
+    it('keeps the alignment of a table without a header', async () => {
+      await load('<table data-djot-col-widths="3,3"><tr><td style="text-align: center;">a</td><td>b</td></tr></table>');
+      expect(instance.getDjot()).toBe('|:---:|---|\n| a | b |');
+    });
+
+    it('escapes pipes outside code', async () => {
+      await load('<table><tr><td>a | <code>x|y</code></td></tr></table>');
+      expect(instance.getDjot()).toBe('| a \\| `x|y` |');
+    });
+
+    it('writes merged cells', async () => {
+      await load('<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan="2">1</td><td colspan="2">2</td></tr><tr><td>3</td><td>4</td></tr></table>');
+      expect(instance.getDjot()).toBe('| A | B | C |\n|---|---|---|\n| 1 | 2 | < |\n| ^ | 3 | 4 |');
+    });
+  });
+
+  it('keeps two editors apart', async () => {
+    await load(paragraph);
+    const other = await initVisualEditor(document.createElement('div'), '<p>Other</p>');
+    expect(instance.getDjot()).toBe('Before');
+    other.destroy();
+    expect(instance.getDjot()).toBe('Before');
+  });
+});

@@ -11,7 +11,8 @@
 import { DjotKit } from './djot-kit.js';
 import { serializeToDjot } from './serializer.js';
 
-let editorInstance = null;
+// The editor created last; a post can hold several blocks with one editor each
+let latestEditor = null;
 
 /**
  * Initialize the visual editor
@@ -26,19 +27,17 @@ export async function initVisualEditor(container, initialContent, onChange) {
     const { Editor } = await import('https://esm.sh/@tiptap/core@2');
     const Placeholder = (await import('https://esm.sh/@tiptap/extension-placeholder@2')).default;
 
-    // Destroy existing editor if any
-    if (editorInstance) {
-        editorInstance.destroy();
-    }
-
     // Create editor element
     const editorEl = document.createElement('div');
     editorEl.className = 'wpdjot-visual-editor';
     container.innerHTML = '';
     container.appendChild(editorEl);
 
+    let loadedBlocks = null;
+    const getDjot = () => serializeToDjot(editorInstance.getJSON(), loadedBlocks);
+
     // Initialize Tiptap editor
-    editorInstance = new Editor({
+    const editorInstance = new Editor({
         element: editorEl,
         extensions: [
             DjotKit,
@@ -47,23 +46,24 @@ export async function initVisualEditor(container, initialContent, onChange) {
             }),
         ],
         content: initialContent || '<p></p>',
-        onUpdate: ({ editor }) => {
+        onUpdate: () => {
             if (onChange) {
-                const djot = serializeToDjot(editor.getJSON());
-                onChange(djot);
+                onChange(getDjot());
             }
         },
     });
+    loadedBlocks = collectSourceBlocks(editorInstance.getJSON());
+    latestEditor = editorInstance;
 
     return {
         editor: editorInstance,
-        getDjot: () => serializeToDjot(editorInstance.getJSON()),
+        getDjot,
         getHTML: () => editorInstance.getHTML(),
         setContent: (html) => editorInstance.commands.setContent(html),
         destroy: () => {
-            if (editorInstance) {
-                editorInstance.destroy();
-                editorInstance = null;
+            editorInstance.destroy();
+            if (latestEditor === editorInstance) {
+                latestEditor = null;
             }
         },
         // Editor commands for toolbar
@@ -72,6 +72,7 @@ export async function initVisualEditor(container, initialContent, onChange) {
             italic: () => editorInstance.chain().focus().toggleItalic().run(),
             code: () => editorInstance.chain().focus().toggleCode().run(),
             highlight: () => editorInstance.chain().focus().toggleHighlight().run(),
+            strikethrough: () => editorInstance.chain().focus().toggleStrike().run(),
             superscript: () => editorInstance.chain().focus().toggleSuperscript().run(),
             subscript: () => editorInstance.chain().focus().toggleSubscript().run(),
             djotInsert: () => editorInstance.chain().focus().toggleDjotInsert().run(),
@@ -105,10 +106,28 @@ export async function initVisualEditor(container, initialContent, onChange) {
 }
 
 /**
- * Get the current editor instance
+ * Collect the blocks that still match the Djot source they were rendered from
+ *
+ * @param {Object} doc - The document JSON right after loading
+ * @returns {Set<string>} One JSON string per block with a stored source
+ */
+function collectSourceBlocks(doc) {
+    const blocks = new Set();
+    const visit = node => {
+        if (node.attrs?.djotSrc) {
+            blocks.add(JSON.stringify(node));
+        }
+        (node.content || []).forEach(visit);
+    };
+    visit(doc);
+    return blocks;
+}
+
+/**
+ * Get the editor instance created last
  */
 export function getEditor() {
-    return editorInstance;
+    return latestEditor;
 }
 
 // Export for global access

@@ -190,7 +190,7 @@ class MixedContentConverter
                     $literals[$end] = '-->';
                     $kept[$mark] = $start . substr($comment, 4, -3) . $end;
                 }
-            } elseif ($this->splitsLiteral($comment) || $this->canStartInside(substr($marked, $offset, $position - $offset), $comment)) {
+            } elseif ($this->splitsLiteral($comment) || $this->canStartInside($marked, $offset, $position, $comment)) {
                 throw new UncertainContentException(strtr(strtr(substr($marked, $position), $comments), $literals));
             }
             $offset = $position + strlen($mark);
@@ -243,22 +243,26 @@ class MixedContentConverter
     /**
      * Whether a comment can start in code or in an attribute, so that it covers visible text, or has no end.
      *
-     * @param string $before Text since the previous comment
+     * @param string $marked
+     * @param int $offset End of the previous comment
+     * @param int $position
      * @param string $comment
      */
-    private function canStartInside(string $before, string $comment): bool
+    private function canStartInside(string $marked, int $offset, int $position, string $comment): bool
     {
         $inner = substr($comment, 4, -3);
         if (!str_ends_with($comment, '-->') || str_contains($inner, '<!--') || str_contains($inner, '~~~')) {
             return true;
         }
         if (str_contains($inner, '`')) {
-            $paragraph = (string)preg_replace('/^.*\n[ \t]*\n/s', '', $before);
-            if (str_contains($paragraph . ' ' . $inner, '\\`') || str_contains($this->removeCode($paragraph) . $this->removeCode($inner), '`')) {
+            // A code span does not cross a blank line
+            $blank = strrpos($marked, "\n\n", $position - strlen($marked));
+            $paragraph = substr($marked, $blank === false ? 0 : $blank, $position - (int)$blank);
+            if (str_contains($paragraph, '`') || str_contains($inner, '\\`') || str_contains($this->removeCode($inner), '`')) {
                 return true;
             }
         }
-        $tag = (string)strrchr($before, '<');
+        $tag = (string)strrchr(substr($marked, $offset, $position - $offset), '<');
 
         return preg_match('/^<[a-z][^"\']*=\s*["\']/i', $tag) === 1 && preg_match('/^<[a-z]' . self::TAG_REST . '/i', $tag) !== 1;
     }

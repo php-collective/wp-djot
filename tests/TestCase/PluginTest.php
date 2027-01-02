@@ -206,6 +206,16 @@ class PluginTest extends TestCase
         $this->assertStringContainsString('<span class="k">w [djot]*x*[/djot]</span>', $html);
     }
 
+    public function testShortcodeInAnImageLabelIsNotRestored(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent('![see [djot class="k"]*x*[/djot]](/img) [djot]*y*[/djot]'));
+
+        $this->assertMatchesRegularExpression('#<img alt="see \[djot class=[^"]+\]x\[/djot\]" src="/img">#', $html);
+        $this->assertStringContainsString('[djot]*y*[/djot]', $html);
+    }
+
     public function testLinkNamedLikeTheShortcodeStaysALink(): void
     {
         $plugin = $this->pluginWith([]);

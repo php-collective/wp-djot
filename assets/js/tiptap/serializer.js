@@ -18,16 +18,21 @@
  * Serialize a Tiptap/ProseMirror JSON document to Djot markup
  *
  * @param {Object} doc - The document JSON from editor.getJSON()
+ * @param {Set<string>|null} loadedBlocks - JSON of each block that carried its source when loaded.
+ *   Blocks missing from it were edited, so their stored source is not reused.
  * @returns {string} Djot markup
  */
-export function serializeToDjot(doc) {
+export function serializeToDjot(doc, loadedBlocks = null) {
     let output = '';
+    // Ids of the headings written so far or kept as authored
+    const headingIds = new Set();
 
     function serializeNode(node, depth = 0) {
         if (!node) return;
 
         switch (node.type) {
             case 'doc':
+                collectKeptHeadingIds(node);
                 (node.content || []).forEach((child, i) => {
                     serializeNode(child, depth);
                     // Add blank line between all blocks to keep them separate
@@ -59,7 +64,19 @@ export function serializeToDjot(doc) {
                     output += ensureTrailingNewline(node.attrs.djotSrc);
                     break;
                 }
-                output += '#'.repeat(node.attrs?.level || 1) + ' ' + serializeInline(node.content) + '\n';
+                const authored = node.attrs?.djotLevel;
+                const level = authored?.rendered === node.attrs?.level ? authored.source : node.attrs?.level || 1;
+                const trailing = trailingAttributes(node);
+                const id = headingId(trailing);
+                output += '#'.repeat(level) + ' ' + serializeInline(node.content).trimEnd();
+                // Both halves of a split heading carry the source
+                if (trailing && !headingIds.has(id)) {
+                    output += ' ' + trailing;
+                }
+                if (id) {
+                    headingIds.add(id);
+                }
+                output += '\n';
                 break;
 
             case 'bulletList':
@@ -80,7 +97,7 @@ export function serializeToDjot(doc) {
                         const checked = item.attrs?.checked ? 'x' : ' ';
                         output += indent + '- [' + checked + '] ';
                     }
-                    serializeListItem(item, depth, isLoose);
+                    serializeListItem(item, depth);
                     // Add blank line between items in loose lists
                     if (isLoose && i < (node.content || []).length - 1) {
                         output += '\n';
@@ -105,19 +122,17 @@ export function serializeToDjot(doc) {
 
             case 'codeBlock':
                 // If we have the original Djot source, use it (for round-trip support)
-                if (node.attrs?.djotSrc) {
-                    output += node.attrs.djotSrc;
-                    // Ensure it ends with newline
-                    if (!node.attrs.djotSrc.endsWith('\n')) {
-                        output += '\n';
-                    }
+                if (node.attrs?.djotSrc && isUnchanged(node)) {
+                    output += ensureTrailingNewline(node.attrs.djotSrc);
                 } else {
+                    const codeContent = plainText(node.content);
+                    const opener = (node.attrs?.djotSrc || '').match(/^(`{3,}|~{3,})(.*)/);
                     // Use languageRaw (with Torchlight options) if available, otherwise language
-                    const lang = String(node.attrs?.languageRaw || node.attrs?.language || '');
-                    const codeContent = (node.content || []).map(c => c.text || '').join('');
-                    // Find a safe fence that doesn't conflict with the content
-                    const fence = findSafeCodeFence(codeContent);
-                    output += fence + lang + '\n';
+                    const info = opener ? opener[2] : String(node.attrs?.languageRaw || node.attrs?.language || '');
+                    const fence = opener
+                        ? findSafeCodeFence(codeContent, opener[1].length, opener[1][0])
+                        : findSafeCodeFence(codeContent);
+                    output += fence + info + '\n';
                     output += codeContent + '\n';
                     output += fence + '\n';
                 }
@@ -211,53 +226,114 @@ export function serializeToDjot(doc) {
         }
     }
 
+    /**
+     * The trailing {#id} of a heading, which is not part of its editable text
+     */
+    function trailingAttributes(heading) {
+        return (heading.attrs?.djotSrc || '').match(/^#.*\s(\{[^{}]*\})\s*$/)?.[1] || '';
+    }
+
+    function headingId(attributes) {
+        return attributes.match(/#([^\s}]+)/)?.[1];
+    }
+
+    function collectKeptHeadingIds(node) {
+        if (node.type === 'heading' && canUseRoundTripSource(node)) {
+            const id = headingId(trailingAttributes(node));
+            if (id) {
+                headingIds.add(id);
+            }
+        }
+        (node.content || []).forEach(collectKeptHeadingIds);
+    }
+
     function serializeTable(table) {
         const rows = table.content || [];
         if (rows.length === 0) return;
 
-        // Check for preserved column widths from round-trip
-        const preservedColWidths = table.attrs?.colWidths || null;
+        // Dashes per column of the original separator
+        const colWidths = table.attrs?.colWidths || [];
+        const lines = layoutTable(rows);
 
-        // First pass: collect all cell texts and find max widths per column
-        const allRowTexts = rows.map(row => {
-            const cells = row.content || [];
-            return cells.map(cell => {
-                const content = (cell.content || [])
-                    .map(p => serializeInline(p.content))
-                    .join(' ');
-                return content;
-            });
-        });
+        // A merged cell knows only the alignment of its first column, so the others come from the rows below
+        let below = [];
+        for (let i = lines.length - 1; i >= 0; i--) {
+            const { alignments, isHeader, spanAlignments } = lines[i];
+            below = lines[i].texts.map((text, column) => (column in alignments ? alignments[column] : below[column]));
+            lines[i].alignments = below.map((align, column) => (align === undefined ? spanAlignments[column] : align));
+            if (isHeader) {
+                below = [];
+            }
+        }
 
-        // Calculate max width per column across all rows (fallback)
-        const calculatedColWidths = [];
-        allRowTexts.forEach(rowTexts => {
-            rowTexts.forEach((text, colIndex) => {
-                calculatedColWidths[colIndex] = Math.max(calculatedColWidths[colIndex] || 3, text.length);
-            });
-        });
+        lines.forEach(({ texts, alignments, isHeader }, rowIndex) => {
+            // A space before the dashes would turn the separator into a data row
+            const separator = '|' + texts.map((text, i) => {
+                const align = alignments[i];
+                return (align === 'left' || align === 'center' ? ':' : '')
+                    + '-'.repeat(Math.max(1, colWidths[i] || 3))
+                    + (align === 'right' || align === 'center' ? ':' : '');
+            }).join('|') + '|\n';
 
-        // Use preserved widths if available, otherwise calculated
-        const colWidths = preservedColWidths || calculatedColWidths;
-
-        // Second pass: output rows with separator after header
-        allRowTexts.forEach((cellTexts, rowIndex) => {
-            output += '| ' + cellTexts.join(' | ') + ' |\n';
-
-            // Add separator after header row - use preserved or calculated widths
-            if (rowIndex === 0) {
-                const separator = colWidths.map((width, i) => {
-                    // For round-trip: use preserved widths exactly as they were
-                    // For new tables: use calculated content widths (min 3)
-                    if (preservedColWidths) {
-                        // Preserved widths - use them directly for accurate round-trip
-                        return '-'.repeat(Math.max(3, width));
-                    }
-                    return '---';
-                }).join(' | ');
-                output += '| ' + separator + ' |\n';
+            // Without a header row, a leading separator carries the alignment
+            if (rowIndex === 0 && !isHeader && alignments.some(Boolean)) {
+                output += separator;
+            }
+            output += '| ' + texts.join(' | ') + ' |\n';
+            if (isHeader) {
+                output += separator;
             }
         });
+    }
+
+    /**
+     * Lay the cells out on a grid, with `<` and `^` for the columns a merged cell covers
+     */
+    function layoutTable(rows) {
+        const lines = [];
+        // Rows still covered by a cell above, per column
+        const spanned = [];
+        // Alignment of the cell that fills or covers the column
+        const spanAlignments = [];
+        rows.forEach(row => {
+            const cells = row.content || [];
+            const texts = [];
+            const alignments = [];
+            const fillSpanned = () => {
+                while (spanned[texts.length] > 0) {
+                    spanned[texts.length]--;
+                    texts.push('^');
+                }
+            };
+
+            cells.forEach(cell => {
+                fillSpanned();
+                const column = texts.length;
+                const colspan = cell.attrs?.colspan || 1;
+                alignments[column] = cell.attrs?.align || null;
+                texts.push(serializeCell(cell), ...Array(colspan - 1).fill('<'));
+                for (let i = column; i < column + colspan; i++) {
+                    spanned[i] = (cell.attrs?.rowspan || 1) - 1;
+                    spanAlignments[i] = alignments[column];
+                }
+            });
+            fillSpanned();
+            lines.push({
+                texts,
+                alignments,
+                spanAlignments: [...spanAlignments],
+                isHeader: cells.length > 0 && cells.every(cell => cell.type === 'tableHeader'),
+            });
+        });
+
+        return lines;
+    }
+
+    function serializeCell(cell) {
+        return (cell.content || [])
+            .map(block => serializeInline(block.content, true))
+            .join(' ')
+            .replace(/\\?\n/g, ' ');
     }
 
     function serializeDefinitionList(dl) {
@@ -298,23 +374,17 @@ export function serializeToDjot(doc) {
         return result.trim();
     }
 
-    function serializeListItem(item, depth, parentIsLoose) {
+    function serializeListItem(item, depth) {
         const content = item.content || [];
         content.forEach((child, i) => {
-            if (child.type === 'paragraph') {
+            if (child.type === 'paragraph' && i === 0) {
                 output += serializeInline(child.content) + '\n';
                 // Check what follows this paragraph
                 const nextChild = content[i + 1];
                 if (nextChild) {
-                    const nextIsList = ['bulletList', 'orderedList', 'taskList'].includes(nextChild.type);
-                    if (nextIsList) {
-                        // Always add blank line before nested list (required by Djot syntax)
-                        // This doesn't make it loose since the following content is a list marker
-                        output += '\n';
-                    } else if (parentIsLoose) {
-                        // Add blank line between paragraphs only if parent list is loose
-                        output += '\n';
-                    }
+                    // Always add blank line before nested list (required by Djot syntax)
+                    // This doesn't make it loose since the following content is a list marker
+                    output += '\n';
                 }
             } else if (['bulletList', 'orderedList', 'taskList'].includes(child.type)) {
                 serializeNode(child, depth + 1);
@@ -322,90 +392,170 @@ export function serializeToDjot(doc) {
                 if (i < content.length - 1) {
                     output += '\n';
                 }
+            } else {
+                // Any further block has to be indented to stay inside the item
+                const indent = '  '.repeat(depth + 1);
+                serializeNodeToString(child).split('\n').forEach(line => {
+                    output += (line ? indent + line : '') + '\n';
+                });
+                if (i < content.length - 1) {
+                    output += '\n';
+                }
             }
         });
     }
 
-    function serializeInline(content) {
-        if (!content) return '';
+    function serializeInline(content, inTable = false) {
+        return serializeMarked((content || []).map(node => ({ node, marks: inlineMarks(node) })), inTable);
+    }
+
+    /**
+     * Wrap each run of nodes that share a mark once, widest run outermost.
+     */
+    function serializeMarked(items, inTable) {
         let result = '';
+        let i = 0;
 
-        content.forEach(node => {
-            if (node.type === 'text') {
-                let text = node.text || '';
-                const marks = node.marks || [];
-
-                // Check each mark type
-                const hasCode = marks.some(m => m.type === 'code');
-                const hasBold = marks.some(m => m.type === 'bold');
-                const hasItalic = marks.some(m => m.type === 'italic');
-                const hasHighlight = marks.some(m => m.type === 'highlight');
-                const hasDelete = marks.some(m => m.type === 'djotDelete');
-                const hasInsert = marks.some(m => m.type === 'djotInsert');
-                const hasSup = marks.some(m => m.type === 'superscript');
-                const hasSub = marks.some(m => m.type === 'subscript');
-                const link = marks.find(m => m.type === 'link');
-                const djotSpan = marks.find(m => m.type === 'djotSpan');
-                const abbr = marks.find(m => m.type === 'djotAbbreviation');
-                const kbd = marks.find(m => m.type === 'djotKbd');
-                const dfn = marks.find(m => m.type === 'djotDefinition');
-                const headingRef = marks.find(m => m.type === 'djotHeadingRef');
-
-                // Apply marks from innermost to outermost
-                let t = text;
-                if (hasCode) t = '`' + t + '`';
-                if (hasSub) t = '~' + t + '~';
-                if (hasSup) t = '^' + t + '^';
-                if (hasInsert) t = '{+' + t + '+}';
-                if (hasDelete) t = '{-' + t + '-}';
-                if (hasHighlight) t = '{=' + t + '=}';
-                if (hasItalic) t = '_' + t + '_';
-                if (hasBold) t = '*' + t + '*';
-                // Heading references take precedence over regular links
-                if (headingRef) {
-                    const ref = headingRef.attrs?.headingRef || '';
-                    // If display text differs from heading, use [[Heading|display]] syntax
-                    if (ref && ref !== text) {
-                        t = '[[' + ref + '|' + t + ']]';
-                    } else {
-                        t = '[[' + (ref || t) + ']]';
-                    }
-                } else if (link) {
-                    if (link.attrs?.djotAutolink && text === link.attrs.href) {
-                        t = t.replace(text, '<' + text + '>');
-                    } else {
-                        t = '[' + t + '](' + link.attrs.href + ')';
-                    }
+        while (i < items.length) {
+            let widest = null;
+            let end = i;
+            items[i].marks.forEach(mark => {
+                let j = i + 1;
+                while (j < items.length && items[j].marks.some(m => m.key === mark.key)) {
+                    j++;
                 }
-                if (djotSpan) t = '[' + t + ']{.' + (djotSpan.attrs?.class || 'class') + '}';
-                if (kbd) t = '[' + t + ']{kbd}';
-                // Handle dfn and abbr - combine them if both present
-                if (dfn && abbr && abbr.attrs?.title) {
-                    // Combined: [text]{dfn abbr="..."}
-                    const dfnTitle = dfn.attrs?.title || '';
-                    const attrs = dfnTitle ? 'dfn="' + dfnTitle + '"' : 'dfn';
-                    t = '[' + t + ']{' + attrs + ' abbr="' + abbr.attrs.title + '"}';
-                } else if (abbr && abbr.attrs?.title) {
-                    t = '[' + t + ']{abbr="' + abbr.attrs.title + '"}';
-                } else if (dfn) {
-                    const dfnTitle = dfn.attrs?.title || '';
-                    t = dfnTitle ? '[' + t + ']{dfn="' + dfnTitle + '"}' : '[' + t + ']{dfn}';
+                if (j > end) {
+                    end = j;
+                    widest = mark;
                 }
+            });
 
-                result += t;
-            } else if (node.type === 'hardBreak') {
-                result += '\\\n';
-            } else if (node.type === 'image') {
-                const alt = node.attrs?.alt || '';
-                const src = node.attrs?.src || '';
-                result += '![' + alt + '](' + src + ')';
-            } else if (node.type === 'djotFootnote') {
-                const label = node.attrs?.label || 'note';
-                result += '[^' + label + ']';
+            if (!widest) {
+                result += serializeInlineNode(items[i].node, inTable);
+                i++;
+                continue;
             }
-        });
+
+            const run = items.slice(i, end).map(({ node, marks }) => ({
+                node,
+                marks: marks.filter(m => m.key !== widest.key),
+            }));
+            result += widest.wrap(serializeMarked(run, inTable), plainText(run.map(item => item.node)));
+            i = end;
+        }
 
         return result;
+    }
+
+    function serializeInlineNode(node, inTable) {
+        if (node.type === 'text') {
+            const text = node.text || '';
+            const marks = node.marks || [];
+            if (marks.some(m => m.type === 'code')) {
+                return serializeCode(text);
+            }
+            if (isAutolink(node)) {
+                return '<' + text + '>';
+            }
+            return inTable ? text.replace(/\|/g, '\\|') : text;
+        }
+        if (node.type === 'hardBreak') {
+            return '\\\n';
+        }
+        if (node.type === 'image') {
+            return '![' + (node.attrs?.alt || '') + '](' + (node.attrs?.src || '') + ')';
+        }
+        if (node.type === 'djotFootnote') {
+            return '[^' + (node.attrs?.label || 'note') + ']';
+        }
+        return '';
+    }
+
+    function serializeCode(text) {
+        const fence = '`'.repeat(longestRun(text, '`') + 1);
+        const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+        return fence + pad + text + pad + fence;
+    }
+
+    function isAutolink(node) {
+        const link = (node.marks || []).find(m => m.type === 'link');
+        return Boolean(link?.attrs?.djotAutolink) && node.text === link.attrs.href
+            && !node.marks.some(m => m.type === 'code');
+    }
+
+    /**
+     * The marks of a node that wrap its text, outermost first.
+     */
+    function inlineMarks(node) {
+        const marks = node.marks || [];
+        const find = type => marks.find(m => m.type === type);
+        const result = [];
+        const add = (key, wrap) => result.push({ key, wrap });
+
+        const dfn = find('djotDefinition');
+        const abbr = find('djotAbbreviation');
+        const abbrTitle = abbr?.attrs?.title || '';
+        if (dfn || abbrTitle) {
+            const attrs = [];
+            if (dfn) attrs.push(dfn.attrs?.title ? 'dfn="' + dfn.attrs.title + '"' : 'dfn');
+            if (abbrTitle) attrs.push('abbr="' + abbrTitle + '"');
+            add('semantic ' + attrs.join(' '), t => '[' + t + ']{' + attrs.join(' ') + '}');
+        }
+
+        if (find('djotKbd')) {
+            add('kbd', t => '[' + t + ']{kbd}');
+        }
+
+        const span = find('djotSpan');
+        if (span) {
+            const className = span.attrs?.class || 'class';
+            add('span ' + className, t => '[' + t + ']{.' + className + '}');
+        }
+
+        // Heading references take precedence over regular links
+        const headingRef = find('djotHeadingRef');
+        const link = find('link');
+        if (headingRef) {
+            const ref = headingRef.attrs?.headingRef || '';
+            // If display text differs from heading, use [[Heading|display]] syntax
+            add('ref ' + ref, (t, plain) => (ref && ref !== plain ? '[[' + ref + '|' + t + ']]' : '[[' + (ref || t) + ']]'));
+        } else if (link && !isAutolink(node)) {
+            add('link ' + link.attrs?.href, t => '[' + t + '](' + linkDestination(link.attrs?.href) + ')');
+        }
+
+        if (find('bold')) add('bold', t => delimit('*', t));
+        if (find('italic')) add('italic', t => delimit('_', t));
+        if (find('highlight')) add('highlight', t => '{=' + t + '=}');
+        // <del> is parsed as the strike mark of Tiptap
+        if (find('djotDelete') || find('strike')) add('delete', t => '{-' + t + '-}');
+        if (find('djotInsert')) add('insert', t => '{+' + t + '+}');
+        if (find('superscript')) add('superscript', t => delimit('^', t));
+        if (find('subscript')) add('subscript', t => delimit('~', t));
+
+        return result;
+    }
+
+    /**
+     * A backslash escapes, a backtick starts code, and an unmatched parenthesis ends the destination early.
+     */
+    function linkDestination(href) {
+        let depth = 0;
+        for (const char of String(href)) {
+            depth += char === '(' ? 1 : char === ')' ? -1 : 0;
+            if (depth < 0) break;
+        }
+        return String(href).replace(depth === 0 ? /[\\`]/g : /[\\`()]/g, '\\$&');
+    }
+
+    /**
+     * A bare delimiter next to whitespace is literal text, the braced form is not.
+     */
+    function delimit(char, text) {
+        return /^\s|\s$/.test(text) ? '{' + char + text + char + '}' : char + text + char;
+    }
+
+    function isUnchanged(node) {
+        return !loadedBlocks || loadedBlocks.has(JSON.stringify(node));
     }
 
     function canUseRoundTripSource(node) {
@@ -413,7 +563,7 @@ export function serializeToDjot(doc) {
             return false;
         }
 
-        return plainText(node.content) === node.attrs.djotPlain;
+        return isUnchanged(node) && plainText(node.content) === node.attrs.djotPlain;
     }
 
     function ensureTrailingNewline(value) {
@@ -552,8 +702,8 @@ export function serializeToDjot(doc) {
                     allRowTexts.forEach((cellTexts, rowIndex) => {
                         result += indent + '| ' + cellTexts.join(' | ') + ' |\n';
                         if (rowIndex === 0) {
-                            const separator = colWidths.map(() => '---').join(' | ');
-                            result += indent + '| ' + separator + ' |\n';
+                            const separator = colWidths.map(() => '---').join('|');
+                            result += indent + '|' + separator + '|\n';
                         }
                     });
                     result += '\n';
@@ -652,25 +802,26 @@ export function escapeDjot(text) {
         .replace(/`/g, '\\`');
 }
 
+function longestRun(text, char) {
+    let longest = 0;
+    let current = 0;
+    for (const c of text) {
+        current = c === char ? current + 1 : 0;
+        longest = Math.max(longest, current);
+    }
+    return longest;
+}
+
 /**
  * Find a safe code fence that doesn't conflict with content
  *
  * @param {string} content - The code content to check
  * @param {number} minLength - Minimum fence length (default 3)
- * @returns {string} A backtick fence that's safe to use
+ * @param {string} char - Fence character
+ * @returns {string} A fence that's safe to use
  */
-function findSafeCodeFence(content, minLength = 3) {
-    // Find the longest sequence of backticks in the content
-    let maxBackticks = 0;
-    const matches = content.match(/`+/g);
-    if (matches) {
-        for (const match of matches) {
-            maxBackticks = Math.max(maxBackticks, match.length);
-        }
-    }
-    // Use a fence that's at least one backtick longer than the longest sequence
-    const fenceLength = Math.max(minLength, maxBackticks + 1);
-    return '`'.repeat(fenceLength);
+function findSafeCodeFence(content, minLength = 3, char = '`') {
+    return char.repeat(Math.max(minLength, longestRun(content, char) + 1));
 }
 
 export default serializeToDjot;

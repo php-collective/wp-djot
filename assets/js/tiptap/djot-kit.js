@@ -6,6 +6,7 @@
 
 import { Extension } from 'https://esm.sh/@tiptap/core@2';
 import StarterKit from 'https://esm.sh/@tiptap/starter-kit@2';
+import Code from 'https://esm.sh/@tiptap/extension-code@2';
 import CodeBlock from 'https://esm.sh/@tiptap/extension-code-block@2';
 import Highlight from 'https://esm.sh/@tiptap/extension-highlight@2';
 import Subscript from 'https://esm.sh/@tiptap/extension-subscript@2';
@@ -63,12 +64,18 @@ export const DjotKit = Extension.create({
             extensions.push(StarterKit.configure({
                 // Disable CodeBlock from StarterKit, we add a custom one below
                 codeBlock: false,
+                code: false,
                 // Disable default lists - we add custom ones that handle task-list and loose detection
                 bulletList: false,
                 orderedList: false,
                 listItem: false,
                 ...this.options.starterKit,
             }));
+        }
+
+        // By default the code mark excludes all others, which drops the link of [`code`](url)
+        if (this.options.code !== false) {
+            extensions.push(Code.extend({ excludes: '' }).configure(this.options.code ?? {}));
         }
 
         // Custom CodeBlock that preserves data-language-raw for Torchlight options
@@ -276,8 +283,23 @@ export const DjotKit = Extension.create({
                 ...this.options.table,
             }));
             extensions.push(TableRow.configure(this.options.tableRow ?? {}));
-            extensions.push(TableCell.configure(this.options.tableCell ?? {}));
-            extensions.push(TableHeader.configure(this.options.tableHeader ?? {}));
+            const withAlign = extension => extension.extend({
+                addAttributes() {
+                    return {
+                        ...this.parent?.(),
+                        align: {
+                            default: null,
+                            parseHTML: element => element.style.textAlign || null,
+                            renderHTML: attributes => {
+                                if (!attributes.align) return {};
+                                return { style: 'text-align: ' + attributes.align };
+                            },
+                        },
+                    };
+                },
+            });
+            extensions.push(withAlign(TableCell).configure(this.options.tableCell ?? {}));
+            extensions.push(withAlign(TableHeader).configure(this.options.tableHeader ?? {}));
         }
 
         // Task list extensions - extend to match PHP output format

@@ -29,11 +29,11 @@ if (!function_exists('get_locale')) {
 }
 
 if (!function_exists('get_post')) {
-    function get_post(int $postId): ?object
+    function get_post(int|object|null $post = null): ?object
     {
         global $wp_test_posts;
 
-        return $wp_test_posts[$postId] ?? null;
+        return is_int($post) ? ($wp_test_posts[$post] ?? null) : ($post ?? $GLOBALS['post'] ?? null);
     }
 }
 

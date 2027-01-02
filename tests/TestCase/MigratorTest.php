@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WpDjot\Test\TestCase;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WpDjot\Migration\Migrator;
 
@@ -315,7 +316,7 @@ class MigratorTest extends TestCase
     public function testMixedContentMigration(): void
     {
         // Content with both HTML and Markdown
-        $content = "<p>HTML paragraph with **markdown bold**</p>";
+        $content = '<p>HTML paragraph with **markdown bold**</p>';
         $this->createPost(51, $content);
 
         $result = $this->migrator->migrate(51, dryRun: true);
@@ -378,6 +379,134 @@ class MigratorTest extends TestCase
         $this->assertStringContainsString('Item 3', $converted);
     }
 
+    public function testSecondMigrationKeepsTheBackup(): void
+    {
+        global $wp_test_posts, $wp_test_comments;
+        $original = '<p>Hello <strong>Berlin</strong></p>';
+        $this->createPost(70, $original);
+        $this->createComment(70, $original);
+
+        $this->assertTrue($this->migrator->migrate(70)['success']);
+        $this->assertTrue($this->migrator->migrateComment(70)['success']);
+
+        $this->assertFalse($this->migrator->migrate(70, force: true)['success']);
+        $this->assertFalse($this->migrator->migrateComment(70)['success']);
+        $this->assertSame('Hello *Berlin*', trim($wp_test_posts[70]->post_content));
+        $this->assertSame('Hello *Berlin*', trim($wp_test_comments[70]->comment_content));
+
+        $this->migrator->rollback(70);
+        $this->migrator->rollbackComment(70);
+        $this->assertSame($original, $wp_test_posts[70]->post_content);
+        $this->assertSame($original, $wp_test_comments[70]->comment_content);
+
+        // A rollback makes the next migration possible again
+        $this->assertTrue($this->migrator->migrate(70)['success']);
+    }
+
+    public function testMigrationKeepsALegacyBackup(): void
+    {
+        global $wp_test_meta;
+        $this->createPost(71, 'Hello *Berlin*');
+        $wp_test_meta[71]['_wp_djot_original_content'] = '<b>Hello</b>';
+
+        $this->assertFalse($this->migrator->migrate(71)['success']);
+        $this->assertArrayNotHasKey('_wpdjot_original_content', $wp_test_meta[71]);
+    }
+
+    public function testFailedMigrationLeavesNoBackup(): void
+    {
+        global $wp_test_meta, $wp_test_update_error;
+        $this->createPost(72, '<p>Hello</p>');
+
+        $wp_test_update_error = true;
+        try {
+            $this->assertFalse($this->migrator->migrate(72)['success']);
+        } finally {
+            $wp_test_update_error = false;
+        }
+
+        $this->assertSame([], $wp_test_meta[72]);
+        $this->assertTrue($this->migrator->migrate(72)['success']);
+    }
+
+    public function testMigrationAndRollbackKeepBackslashes(): void
+    {
+        global $wp_test_posts, $wp_test_comments;
+        $original = 'See C:\Users\Ada\Notes and \\server "quoted"';
+        $this->createPost(73, $original);
+        $this->createComment(73, $original);
+
+        $this->migrator->migrate(73);
+        $this->migrator->migrateComment(73);
+        $this->assertSame($original, $wp_test_posts[73]->post_content);
+        $this->assertSame($original, $wp_test_comments[73]->comment_content);
+
+        $this->migrator->rollback(73);
+        $this->migrator->rollbackComment(73);
+        $this->assertSame($original, $wp_test_posts[73]->post_content);
+        $this->assertSame($original, $wp_test_comments[73]->comment_content);
+    }
+
+    public function testShortcodesInsideBlocksAreRestored(): void
+    {
+        $content = "<!-- wp:shortcode -->\n[gallery ids=\"1\"]\n<!-- /wp:shortcode -->\n\n<p>a</p>\n\n[video src=\"b\"]";
+        $this->createPost(74, $content);
+
+        $converted = $this->migrator->migrate(74, dryRun: true, force: true)['converted'];
+
+        $this->assertStringContainsString("<!-- wp:shortcode -->\n[gallery ids=\"1\"]\n<!-- /wp:shortcode -->", $converted);
+        $this->assertStringContainsString('[video src="b"]', $converted);
+        $this->assertStringNotContainsString('WPDJOT', $converted);
+    }
+
+    #[DataProvider('provideMixedContent')]
+    public function testMixedContentKeepsItsStructure(string $content, string $expected): void
+    {
+        $this->createPost(75, $content);
+        $this->createComment(75, $content);
+
+        $this->assertSame($expected, $this->migrator->migrate(75, dryRun: true)['converted']);
+        $this->assertSame($expected, $this->migrator->migrateComment(75, dryRun: true)['converted']);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function provideMixedContent(): array
+    {
+        return [
+            'list after a heading' => ["<h2>News</h2>\n\n- one\n- two", "## News\n\n- one\n- two"],
+            'no blank lines' => ["<h2>A</h2>\n- one\n- two\n<p>after</p>\n**b**", "## A\n\n- one\n- two\n\nafter\n\n*b*"],
+            'Markdown inside a paragraph' => ['<p>Text with **bold** and `a*b`</p>', 'Text with *bold* and `a*b`'],
+            'Markdown inside a div' => [
+                "<div class=\"wrapper\">\n\n# Heading\n\nThis is **bold**.\n\n</div>",
+                "::: wrapper\n# Heading\n\nThis is *bold*.\n:::",
+            ],
+            'nested divs' => [
+                "<div class=\"a\">\n<div class=\"b\">\n\n- x\n\n</div>\n</div>",
+                ":::: a\n::: b\n- x\n:::\n::::",
+            ],
+            'inline elements' => [
+                "**b** <a href=\"/x\">y *z*</a><br>\n<strong>c </strong>d <span class=\"k\">s</span>\n\n- e",
+                "*b* [y _z_](/x)\\\n*c* d [s]{.k}\n\n- e",
+            ],
+            'HTML in code' => [
+                "<p>a</p>\n\n```html\n<p>b</p>\n\n<b>c</b>\n```\n\n`<br>` **d**",
+                "a\n\n```html\n<p>b</p>\n\n<b>c</b>\n```\n\n`<br>` *d*",
+            ],
+            'HTML in list items and quotes' => [
+                "- <p>x **y**</p>\n- z\n\n  <ul><li>k</li><li>j</li></ul>\n\n> <p>q</p>",
+                "- x *y*\n\n- z\n\n  - k\n  - j\n\n> q",
+            ],
+            'quote with blocks' => [
+                "<p>a</p>\n\n<blockquote>\n\n- b\n- c\n\nd\n\n</blockquote>",
+                "a\n\n> - b\n> - c\n>\n> d",
+            ],
+            'missing end tag' => ["<p>One\n\n- two", "One\n\n- two"],
+            'line break in a table' => ["| a<br>b | *c* |\n|---|---|\n| 1 | 2 |", "| a b | _c_ |\n|---|---|\n| 1 | 2 |"],
+        ];
+    }
+
     private function createPost(int $id, string $content): void
     {
         global $wp_test_posts;
@@ -413,7 +542,7 @@ class MigratorTest extends TestCase
 
     public function testAnalyzeCommentDetectsMarkdown(): void
     {
-        $this->createComment(2, "**bold** and *italic*");
+        $this->createComment(2, '**bold** and *italic*');
 
         $result = $this->migrator->analyzeComment(2);
 

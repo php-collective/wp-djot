@@ -48,11 +48,25 @@ if (!function_exists('get_post_meta')) {
     }
 }
 
+if (!function_exists('wp_slash')) {
+    function wp_slash(string|array $value): string|array
+    {
+        return is_array($value) ? array_map(wp_slash(...), $value) : addslashes($value);
+    }
+}
+
+if (!function_exists('wp_unslash')) {
+    function wp_unslash(mixed $value): mixed
+    {
+        return is_string($value) ? stripslashes($value) : $value;
+    }
+}
+
 if (!function_exists('update_post_meta')) {
     function update_post_meta(int $postId, string $key, mixed $value): bool
     {
         global $wp_test_meta;
-        $wp_test_meta[$postId][$key] = $value;
+        $wp_test_meta[$postId][$key] = wp_unslash($value);
 
         return true;
     }
@@ -69,12 +83,15 @@ if (!function_exists('delete_post_meta')) {
 }
 
 if (!function_exists('wp_update_post')) {
-    function wp_update_post(array $postarr, bool $wpError = false): int
+    function wp_update_post(array $postarr, bool $wpError = false): int|WP_Error
     {
-        global $wp_test_posts;
+        global $wp_test_posts, $wp_test_update_error;
+        if ($wp_test_update_error ?? false) {
+            return new WP_Error('db', 'No connection');
+        }
         $id = $postarr['ID'];
         if (isset($wp_test_posts[$id])) {
-            $wp_test_posts[$id]->post_content = $postarr['post_content'];
+            $wp_test_posts[$id]->post_content = wp_unslash($postarr['post_content']);
         }
 
         return $id;
@@ -143,7 +160,7 @@ if (!function_exists('update_comment_meta')) {
     function update_comment_meta(int $commentId, string $key, mixed $value): bool
     {
         global $wp_test_comment_meta;
-        $wp_test_comment_meta[$commentId][$key] = $value;
+        $wp_test_comment_meta[$commentId][$key] = wp_unslash($value);
 
         return true;
     }
@@ -165,7 +182,7 @@ if (!function_exists('wp_update_comment')) {
         global $wp_test_comments;
         $id = $commentarr['comment_ID'];
         if (isset($wp_test_comments[$id])) {
-            $wp_test_comments[$id]->comment_content = $commentarr['comment_content'];
+            $wp_test_comments[$id]->comment_content = wp_unslash($commentarr['comment_content']);
         }
 
         return $id;

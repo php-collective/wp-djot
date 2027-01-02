@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The block sidebar no longer offers "Visual" when the visual editor is disabled in the settings. The button opened an empty editor.
+- `wp djot migrate` and `wp djot migrate-comments` refuse content that was
+  already migrated, also with `--force`. Before, a second run replaced the
+  backup with the converted text, so a rollback could not restore the original.
+- Migration and rollback keep backslashes.
+- Migrating content that mixes HTML and Markdown keeps its lists, headings and
+  formatting. Before, the Markdown part came out as escaped text on one line.
+- Migrating posts with many shortcodes is much faster.
 
 ## [1.5.19] - 2026-12-31
 

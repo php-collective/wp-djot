@@ -1,0 +1,326 @@
+<?php
+
+declare(strict_types=1);
+
+namespace WpDjot\Migration;
+
+// Prevent direct access
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+use Djot\Converter\HtmlToDjot;
+use Djot\Converter\MarkdownToDjot;
+
+/**
+ * Converts content that mixes HTML and Markdown.
+ *
+ * Each converter escapes the markup of the other one, so they must not see the same text twice:
+ * HTML elements are converted on their own and stand as one word in the Markdown.
+ */
+class MixedContentConverter
+{
+    /**
+     * @var string
+     */
+    private const BLOCK_TAGS = 'p|div|h[1-6]|ul|ol|table|blockquote|pre|hr|dl|figure';
+
+    /**
+     * @var string
+     */
+    private const LITERAL_TAGS = 'pre|code|script|style';
+
+    /**
+     * @var int
+     */
+    private const MAX_DEPTH = 20;
+
+    /**
+     * @var string
+     */
+    private const LIST_ITEM = '(?:[-*+]|\d{1,9}[.)])';
+
+    private string $token = '';
+
+    private int $tokens = 0;
+
+    public function __construct(
+        private HtmlToDjot $htmlConverter,
+        private MarkdownToDjot $markdownConverter,
+    ) {
+    }
+
+    public function convert(string $content): string
+    {
+        // Hash of the content: no content can contain its own token.
+        $this->token = 'WPDJOTHTML' . substr(md5($content), 0, 12);
+        $this->tokens = 0;
+
+        return trim($this->convertFlow(str_replace(["\r\n", "\r"], "\n", $content), 0), "\n");
+    }
+
+    private function convertFlow(string $content, int $depth): string
+    {
+        $blocks = [];
+        $markdown = '';
+        $cursor = 0;
+        foreach ($this->findElements($content, self::BLOCK_TAGS, true) as [$start, $end]) {
+            $token = $this->createToken('BLOCK');
+            $blocks[$token] = trim($this->convertBlock(substr($content, $start, $end - $start), $depth), "\n");
+            $markdown .= $this->openBlock(substr($content, $cursor, $start - $cursor)) . $token;
+            $markdown .= match (preg_match('/\G[ \t]*(\n?)[ \t]*(\n?|\z)/', $content, $gap, 0, $end) ? strlen($gap[1] . $gap[2]) : 0) {
+                0 => $end === strlen($content) ? '' : "\n\n",
+                1 => "\n",
+                default => '',
+            };
+            $cursor = $end;
+        }
+        $markdown .= substr($content, $cursor);
+
+        return $this->restoreBlocks($this->convertInline($markdown, $depth), $blocks);
+    }
+
+    /**
+     * End the text before a block with a blank line, unless only indentation, a list or a quote marker
+     * precedes the block on its line.
+     */
+    private function openBlock(string $text): string
+    {
+        $lineStart = (int)strrpos("\n" . $text, "\n");
+        $before = rtrim(substr($text, 0, $lineStart), " \t");
+        $prefix = substr($text, $lineStart);
+        if (preg_match('/^[ \t>]*(?:' . self::LIST_ITEM . '[ \t]+)?$/', $prefix) !== 1) {
+            return rtrim($text, " \t") . "\n\n";
+        }
+
+        return trim($prefix) !== '' || trim($before) === '' || str_ends_with($before, "\n\n")
+            ? $text
+            : $before . "\n" . $prefix;
+    }
+
+    private function convertBlock(string $html, int $depth): string
+    {
+        if (!$this->hasMarkdown($html) || stripos($html, '<pre') === 0) {
+            return $this->htmlConverter->convert($html);
+        }
+
+        if ($depth < self::MAX_DEPTH && preg_match('/^(<(div|blockquote)\b[^>]*>)(.*)(<\/\2\s*>)$/is', $html, $matches)) {
+            $converted = $this->convertContainer($matches[1], $matches[3], $matches[4], $depth);
+            if ($converted !== null) {
+                return $converted;
+            }
+        }
+
+        $texts = [];
+        $literal = 0;
+        $result = '';
+        foreach (preg_split('/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $index => $part) {
+            if ($index % 2 === 1) {
+                if (preg_match('/^<(\/?)(?:' . self::LITERAL_TAGS . ')\b/i', $part, $matches)) {
+                    $literal = max(0, $literal + ($matches[1] === '' ? 1 : -1));
+                }
+                $result .= $part;
+
+                continue;
+            }
+
+            $text = trim($part);
+            if ($literal > 0 || !$this->hasInlineMarkdown($text)) {
+                $result .= $part;
+
+                continue;
+            }
+            $token = $this->createToken('TEXT');
+            $texts[$token] = trim($this->markdownConverter->convert((string)preg_replace('/\s+/', ' ', $text)));
+            $result .= str_replace($text, $token, $part);
+        }
+
+        return strtr($this->htmlConverter->convert($result), $texts);
+    }
+
+    private function convertContainer(string $open, string $content, string $close, int $depth): ?string
+    {
+        $token = $this->createToken('BLOCK');
+        $converted = trim($this->htmlConverter->convert($open . '<p>' . $token . '</p>' . $close), "\n");
+        if (!str_contains($converted, $token)) {
+            return null;
+        }
+        $inner = trim($this->convertFlow($content, $depth + 1), "\n");
+
+        // The fence of the outer div has to be longer than the fences inside
+        if (preg_match_all('/^[ \t>]*(:{3,})/m', $inner, $fences)) {
+            $length = max(array_map(strlen(...), $fences[1])) + 1;
+            $converted = (string)preg_replace('/^:{3,}/m', str_repeat(':', $length), $converted);
+        }
+
+        return $this->restoreBlocks($converted, [$token => $inner]);
+    }
+
+    /**
+     * Convert Markdown with inline HTML.
+     */
+    private function convertInline(string $markdown, int $depth): string
+    {
+        $tokens = [];
+        $result = '';
+        $cursor = 0;
+        foreach ($this->findElements($markdown, '(?!(?:' . self::BLOCK_TAGS . ')\b)[a-z][a-z0-9]*', false) as [$start, $end, $openEnd, $closeStart]) {
+            $open = substr($markdown, $start, $openEnd - $start);
+            $text = substr($markdown, $cursor, $start - $cursor);
+            $cursor = $end;
+            if (preg_match('/^<br\b/i', $open)) {
+                $lineBreak = strrpos($markdown, "\n", $start - strlen($markdown));
+                $lineStart = $lineBreak === false ? 0 : $lineBreak + 1;
+                // A table row cannot hold a line break
+                if (preg_match('/\G[ \t>]*\|/', $markdown, $row, 0, $lineStart)) {
+                    $result .= $text . ' ';
+
+                    continue;
+                }
+                $result .= rtrim($text, ' ') . "\\\n";
+                $cursor += strspn($markdown, " \t", $cursor);
+                $cursor += strspn($markdown, "\n", $cursor, 1);
+
+                continue;
+            }
+
+            $inner = substr($markdown, $openEnd, max(0, $closeStart - $openEnd));
+            $token = $this->createToken('INLINE');
+            $tokens[$token] = $this->convertElement($open, $inner, substr($markdown, $closeStart, $end - $closeStart), $depth);
+            // Spaces at the edge of an element separate words
+            $result .= $text
+                . (preg_match('/^\s/', $inner) ? ' ' : '')
+                . $token
+                . (preg_match('/\s$/', $inner) ? ' ' : '');
+        }
+        $result .= substr($markdown, $cursor);
+
+        return strtr($this->markdownConverter->convert($result), $tokens);
+    }
+
+    private function convertElement(string $open, string $inner, string $close, int $depth): string
+    {
+        $inner = trim($inner);
+        if (
+            $depth < self::MAX_DEPTH
+            && $this->hasInlineMarkdown($inner)
+            && !preg_match('/^<(?:' . self::LITERAL_TAGS . ')\b/i', $open)
+        ) {
+            $token = $this->createToken('TEXT');
+            $converted = trim($this->htmlConverter->convert($open . $token . $close));
+            if (str_contains($converted, $token)) {
+                $inner = (string)preg_replace('/\s+/', ' ', $inner);
+
+                return str_replace($token, trim($this->convertInline($inner, $depth + 1)), $converted);
+            }
+        }
+
+        // A start tag without content is its own end
+        return trim($this->htmlConverter->convert($close === $open ? $open : $open . $inner . $close));
+    }
+
+    /**
+     * Find the outermost elements outside code, in document order.
+     *
+     * @param string $content
+     * @param string $names Pattern of the tag names
+     * @param bool $blocks Whether an element can span blank lines. Without an end tag, it ends at the next one.
+     *
+     * @return list<array{int, int, int, int}> Start, end, end of the start tag, start of the end tag
+     */
+    private function findElements(string $content, string $names, bool $blocks): array
+    {
+        $hidden = (string)preg_replace_callback(
+            '/^[ \t>]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t>]*\1[`~]*[ \t]*$|\z)|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\2(?!`)/ms',
+            static fn (array $matches): string => str_replace('<', ' ', $matches[0]),
+            $content,
+        );
+        preg_match_all('/<(\/?)(' . $names . ')\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*+>/i', $hidden, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+
+        // Pair the tags in one pass: open[name] holds the indexes of the start tags still open.
+        $ends = [];
+        $open = [];
+        $position = 0;
+        foreach ($tags as $index => $tag) {
+            $name = strtolower($tag[2][0]);
+            if (!$blocks && preg_match('/\n[ \t]*\n/', substr($hidden, $position, $tag[0][1] - $position))) {
+                $open = [];
+            }
+            $position = $tag[0][1];
+            if ($tag[1][0] !== '') {
+                if (($open[$name] ?? []) !== []) {
+                    $ends[array_pop($open[$name])] = $index;
+                }
+            } elseif (in_array($name, ['hr', 'br', 'img'], true) || str_ends_with($tag[0][0], '/>')) {
+                $ends[$index] = $index;
+            } else {
+                $open[$name][] = $index;
+            }
+        }
+
+        $elements = [];
+        $cursor = 0;
+        foreach ($tags as $index => $tag) {
+            $start = $tag[0][1];
+            if ($start < $cursor || $tag[1][0] !== '') {
+                continue;
+            }
+            $openEnd = $start + strlen($tag[0][0]);
+            if (isset($ends[$index])) {
+                $close = $tags[$ends[$index]][0];
+                $elements[] = [$start, $close[1] + strlen($close[0]), $openEnd, $close[1]];
+            } elseif ($blocks) {
+                $end = preg_match('/\n[ \t]*\n/', $content, $blank, PREG_OFFSET_CAPTURE, $openEnd) ? $blank[0][1] : strlen($content);
+                $elements[] = [$start, $end, $openEnd, $end];
+            } else {
+                continue;
+            }
+            $cursor = $elements[count($elements) - 1][1];
+        }
+
+        return $elements;
+    }
+
+    /**
+     * @param string $djot
+     * @param array<string, string> $blocks
+     */
+    private function restoreBlocks(string $djot, array $blocks): string
+    {
+        return (string)preg_replace_callback(
+            '/^(.*?)(' . $this->token . 'BLOCK\d+MARK)/m',
+            static function (array $matches) use ($blocks): string {
+                // Later lines continue the quote or list item the block stands in
+                $indent = (string)preg_replace('/[^\s>]/', ' ', $matches[1]);
+                $lines = explode("\n", $blocks[$matches[2]] ?? $matches[2]);
+
+                return $matches[1] . implode("\n", array_map(
+                    static fn (string $line, int $index): string => match (true) {
+                        $index === 0 => $line,
+                        $line === '' => rtrim($indent),
+                        default => $indent . $line,
+                    },
+                    $lines,
+                    array_keys($lines),
+                ));
+            },
+            $djot,
+        );
+    }
+
+    private function createToken(string $kind): string
+    {
+        return $this->token . $kind . $this->tokens++ . 'MARK';
+    }
+
+    private function hasMarkdown(string $text): bool
+    {
+        return $this->hasInlineMarkdown($text)
+            || preg_match('/^[ \t]*(?:#{1,6}[ \t]|' . self::LIST_ITEM . '[ \t]|>|`{3}|~{3})/m', $text) === 1;
+    }
+
+    private function hasInlineMarkdown(string $text): bool
+    {
+        return preg_match('/\*[^*\s]|(?<!\w)_[^_\s]|__|`[^`]|\]\(|~~/', $text) === 1;
+    }
+}

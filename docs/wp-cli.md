@@ -51,7 +51,7 @@ wp djot migrate --post-id=123 --force
 ```
 
 **Features:**
-- Automatic backup of original content
+- Automatic backup of original content. A migrated post or comment has to be rolled back before it can be migrated again, also with `--force`.
 - Preserves WordPress shortcodes
 - Preserves Gutenberg blocks
 - Converts HTML tags to Djot syntax

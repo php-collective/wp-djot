@@ -226,6 +226,24 @@ class PluginTest extends TestCase
         $this->assertStringContainsString('!<a href="/a">see [djot]*x*[/djot]</a>', $html);
     }
 
+    public function testReferenceNamedLikeTheShortcode(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("[go][djot] and [djot]*x*[/djot][djot]*y*[/djot]\n\n[djot]: /docs"));
+
+        $this->assertStringContainsString('<a href="/docs">go</a> and [djot]*x*[/djot][djot]*y*[/djot]', $html);
+    }
+
+    public function testShortcodeInALinkInAnImageLabelIsNotRestored(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent('![a \![see [djot class="k"]*x*[/djot]](/a)](/img)'));
+
+        $this->assertStringNotContainsString('class="k"', $html);
+    }
+
     public function testLinkNamedLikeTheShortcodeStaysALink(): void
     {
         $plugin = $this->pluginWith([]);

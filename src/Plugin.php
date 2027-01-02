@@ -266,10 +266,12 @@ class Plugin
         $link = '\[' . $name . '\](?:\([^\s()]+\)|\{[^{}\n]+\})'
             . '(?!(?:[^\[]++|\[(?!/?' . $name . '[\s\]]))*+\[/' . $name . '\])';
         // The label of an image becomes an attribute, which cannot hold the quotes of a shortcode
-        $image = '(?<!\\\\)(?:\\\\\\\\)*+!\[(?!/' . $name . '\])(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\][(\[]';
+        $image = '(?<!\\\\)(?:\\\\\\\\)*+!\[(?!/' . $name . '\])(?:[^\[\]\n]++|\[(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\])*+\][(\[]';
+        // The label of a reference link, if the post defines a reference with this name
+        $reference = preg_match('#^[ \t]*\[' . $name . '\]:#m', $content) === 1 ? '(?<=\])(?<!\[/' . $name . '\])\[' . $name . '\]' : '(*FAIL)';
         // Same length, so the offsets fit the content
         $searchable = $content;
-        foreach ([self::CODE_PATTERN, $link, $image] as $pattern) {
+        foreach ([self::CODE_PATTERN, $link, $image, $reference] as $pattern) {
             $searchable = preg_replace_callback(
                 '#' . $pattern . '#ms',
                 static fn (array $matches): string => str_replace('[', ' ', $matches[0]),

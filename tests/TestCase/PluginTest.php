@@ -156,6 +156,46 @@ class PluginTest extends TestCase
         $this->assertSame("<p><strong>x</strong></p>\n{$shortcode}\n<p>y [djot]*z*[/djot]</p>", self::inner($html));
     }
 
+    public function testAdjacentShortcodesAreRestored(): void
+    {
+        $plugin = $this->pluginWith([]);
+        $source = '[djot]a[/djot][djot]b[/djot]';
+
+        $this->assertSame("<p>{$source}</p>", self::inner($plugin->restoreShortcodes($plugin->filterContent($source))));
+    }
+
+    public function testLinkNamedLikeTheShortcodeStaysALink(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("[djot](https://djot.net) [djot]{.x}\n\n[djot](/a)\n\n[djot]*b*[/djot]"));
+
+        $this->assertStringContainsString('<a href="https://djot.net">djot</a> <span class="x">djot</span>', $html);
+        $this->assertStringContainsString('<a href="/a">djot</a>', $html);
+        $this->assertStringContainsString('[djot]*b*[/djot]', $html);
+    }
+
+    public function testCodeEndsWithWindowsLineEndings(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->filterContent("~~~\r\nx\r\n~~~\r\n\r\n<span id=\"more-4\"></span>\r\n\r\n[djot]*b*[/djot]");
+
+        $this->assertStringNotContainsString('more-4', $html);
+        $this->assertStringContainsString('[djot]*b*[/djot]', $plugin->restoreShortcodes($html));
+    }
+
+    public function testExcerptUsesTheFilterOfItsPostType(): void
+    {
+        $plugin = $this->pluginWith([]);
+        foreach (['post', 'page'] as $type) {
+            add_filter('wpdjot_converter_' . $type, static fn ($converter) => $converter->addOutputTransformer(static fn (string $html): string => $type . ' ' . $html));
+        }
+
+        $this->assertSame('page a', $plugin->filterExcerpt('', self::post('a', 'page')));
+        $this->assertSame('post a', $plugin->filterExcerpt('', self::post('a')));
+    }
+
     public function testShortcodesOfNestedContentAreKeptApart(): void
     {
         $plugin = $this->pluginWith([]);

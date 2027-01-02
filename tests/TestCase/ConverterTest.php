@@ -1059,5 +1059,11 @@ DJOT;
         $raw = "``` =html\n<b>x</b>\n```";
 
         $this->assertStringContainsString('&lt;b&gt;', Converter::fromSettings()->convertArticle($raw));
+
+        // Comments stay lenient when they share the profile of the posts
+        $GLOBALS['wp_test_options']['wpdjot_settings'] = ['post_profile' => 'comment', 'comment_profile' => 'comment'];
+        $converter = Converter::fromSettings();
+        $converter->convertArticle('a');
+        $this->assertStringContainsString('open', $converter->convertComment("```\nopen"));
     }
 }

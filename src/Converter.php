@@ -174,9 +174,15 @@ class Converter
      * @param bool $safeMode
      * @param string $context Context name for filters: 'article', 'feed', 'comment', or 'excerpt'
      * @param bool $roundTripMode Enable round-trip mode for visual editor (adds data-djot-* attributes)
+     * @param string|null $postType Post type for the filters, the one of the current post by default
      */
-    private function getProfileConverter(string $profileName, bool $safeMode, string $context = 'article', bool $roundTripMode = false): DjotConverter
-    {
+    private function getProfileConverter(
+        string $profileName,
+        bool $safeMode,
+        string $context = 'article',
+        bool $roundTripMode = false,
+        ?string $postType = null,
+    ): DjotConverter {
         $softBreakSetting = $context === 'comment' ? $this->commentSoftBreak : $this->postSoftBreak;
         if ($roundTripMode) {
             // The visual editor would save a rendered break as an authored one
@@ -184,8 +190,8 @@ class Converter
         } elseif ($this->markdownMode && $softBreakSetting === 'newline') {
             $softBreakSetting = 'br';
         }
-        // The converter is customized per post type below
-        $postType = function_exists('get_post_type') ? (string)get_post_type() : '';
+        // The converter is customized per context and post type below
+        $postType ??= function_exists('get_post_type') ? (string)get_post_type() : '';
         $tocKey = ($this->tocEnabled && $context === 'article')
             ? '_toc_' . $this->tocPosition . '_' . $this->tocMinLevel . '_' . $this->tocMaxLevel . '_' . $this->tocListType
             : '';
@@ -199,7 +205,7 @@ class Converter
         $mermaidKey = $this->mermaidEnabled && $context !== 'comment' && $context !== 'feed' ? '_mermaid' : '';
         $roundTripKey = $roundTripMode ? '_rt' : '';
         $feedKey = $context === 'feed' ? '_feed' : '';
-        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey . '_' . $postType;
+        $key = $profileName . ($safeMode ? '_safe' : '_unsafe') . '_' . $softBreakSetting . ($this->markdownMode ? '_md' : '') . $tocKey . $permalinksKey . $smartQuotesKey . $headingShiftKey . $mermaidKey . $roundTripKey . $feedKey . '_' . $context . '_' . $postType;
 
         if (!isset($this->profileConverters[$key])) {
             // 'none' means no profile restrictions at all
@@ -462,15 +468,18 @@ class Converter
 
     /**
      * Convert for excerpts using article profile but without TOC or permalinks.
+     *
+     * @param string $djot
+     * @param string|null $postType Post type of the excerpt, the one of the current post by default
      */
-    public function convertExcerpt(string $djot): string
+    public function convertExcerpt(string $djot, ?string $postType = null): string
     {
         $djot = $this->preProcess($djot, true);
         $frontmatterSource = $this->extractLeadingFrontmatterSource($djot);
         $roundTripBlockSources = $this->extractRoundTripBlockSources($djot);
         $djot = $this->protectRoundTripSmartQuoteLiterals($djot);
         // Use round-trip mode for visual editor compatibility
-        $converter = $this->getProfileConverter($this->postProfile, self::isRawHtmlForbidden(), 'excerpt', roundTripMode: true);
+        $converter = $this->getProfileConverter($this->postProfile, self::isRawHtmlForbidden(), 'excerpt', roundTripMode: true, postType: $postType);
         $html = $converter->convert($djot);
         // The extensions of djot-php add a rebuilt source behind the authored one.
         $html = preg_replace('/(<(?:div|pre)\b[^>]* data-djot-src="[^"]*"[^>]*?) data-djot-src="[^"]*"/', '$1', $html) ?? $html;

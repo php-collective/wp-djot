@@ -28,8 +28,8 @@ class Plugin
      *
      * @var string
      */
-    private const CODE_PATTERN = '^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
-        . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
+    private const CODE_PATTERN = '^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`\n]*+\n(?:(?![ \t>]*\1[`~]*[ \t\r]*$)[^\n]*+(?:\n|\z))*+[^\n]*+'
+        . '|(?<!`)(`+)(?!`)(?:[^`\n]++|\n(?![ \t\r]*\n)|(?!\2(?!`))`++)*+\2(?!`)';
 
     /**
      * Shortcodes of the content being converted, by placeholder.
@@ -263,7 +263,8 @@ class Plugin
 
         // Same length, so the offsets fit the content
         $searchable = preg_replace_callback(
-            '#' . self::CODE_PATTERN . '#ms',
+            // A link [djot](url) or a span [djot]{.class} is not a shortcode
+            '#' . self::CODE_PATTERN . '|\[' . preg_quote($tag, '#') . '\](?:\([^\s()]+\)|\{[^{}\n]+\})#ms',
             static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
             $content,
         ) ?? $content;
@@ -274,6 +275,9 @@ class Plugin
         $cursor = 0;
         foreach ($matches as $match) {
             [$text, $offset] = $match[0];
+            if (!str_ends_with($text, '[/' . $tag . ']')) {
+                continue;
+            }
             // [[djot]] is an escaped shortcode, and the text of a heading becomes its id
             $lineBreak = strrpos($content, "\n", $offset - strlen($content));
             $lineStart = $lineBreak === false ? 0 : $lineBreak + 1;
@@ -300,7 +304,7 @@ class Plugin
 
         // The filter can run nested, so take only the shortcodes of this content
         return preg_replace_callback(
-            '#<p>(WPDJOTSHORTCODE\w+?MARK)</p>|WPDJOTSHORTCODE\w+?MARK#',
+            '#<p>(WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK)</p>|WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK#',
             function (array $matches): string {
                 $placeholder = $matches[1] ?? $matches[0];
                 $shortcode = $this->shortcodes[$placeholder] ?? $matches[0];
@@ -346,7 +350,7 @@ class Plugin
             }
 
             // Still process it as Djot in case it contains markup
-            $html = $this->converter->convertExcerpt($excerpt);
+            $html = $this->converter->convertExcerpt($excerpt, $post->post_type ?? null);
 
             // Strip tags for clean excerpt
             return wp_strip_all_tags($html);
@@ -377,7 +381,7 @@ class Plugin
         }
 
         // Convert Djot to HTML (without TOC/permalinks)
-        $html = $this->converter->convertExcerpt($content);
+        $html = $this->converter->convertExcerpt($content, $post->post_type);
 
         // Strip HTML tags to get plain text
         $text = wp_strip_all_tags($html);

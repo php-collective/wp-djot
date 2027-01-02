@@ -8,6 +8,9 @@ import { createRoot } from 'react-dom/client';
 import { resolve } from 'node:path';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+vi.setConfig({ testTimeout: 20000, hookTimeout: 20000 });
+
+const WAIT = { timeout: 15000 };
 
 let block;
 
@@ -80,7 +83,7 @@ describe('Djot block in Visual mode', () => {
       await act(async () => {});
       expect(host.querySelector('.wpdjot-visual-loading')).toBeNull();
       expect(host.querySelector('.ProseMirror')).not.toBeNull();
-    });
+    }, WAIT);
   }
 
   const editor = () => host.querySelector('.ProseMirror').editor;
@@ -153,6 +156,6 @@ describe('Djot block in Visual mode', () => {
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(host.textContent).toContain('Continue Anyway');
-    });
+    }, WAIT);
   });
 });

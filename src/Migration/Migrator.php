@@ -272,12 +272,34 @@ class Migrator
     }
 
     /**
-     * Convert content to Djot format.
+     * Convert a post, but keep the comments that WordPress reads from its content: "Read more" and page breaks.
+     *
+     * They go first and come back last, because a marker can contain brackets and a shortcode can contain a marker.
      *
      * @param string $content
      * @param array<string, mixed> $analysis
      */
     private function convert(string $content, array $analysis): string
+    {
+        $token = 'WPDJOTMARKER' . substr(md5($content), 0, 12) . 'N';
+        $markers = [];
+        $protected = preg_replace_callback('/<!--(?:more.*?|nextpage)-->/', static function (array $matches) use (&$markers, $token): string {
+            $placeholder = $token . count($markers) . 'MARK';
+            $markers[$placeholder] = $matches[0];
+
+            return $placeholder;
+        }, $content) ?? $content;
+
+        return strtr($this->convertContent($protected, $analysis), $markers);
+    }
+
+    /**
+     * Convert content to Djot format.
+     *
+     * @param string $content
+     * @param array<string, mixed> $analysis
+     */
+    private function convertContent(string $content, array $analysis): string
     {
         // Content-derived nonce keeps placeholder tokens unique to this conversion, so
         // content that happens to contain a placeholder-shaped literal cannot collide

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Migrating HTML keeps `<!--more-->` and `<!--nextpage-->`. Before, posts lost
+  their "Read more" and page breaks.
+- Automatic excerpts end at `<!--more Custom text-->` and at a page break.
 - "Strikethrough" in the block toolbar, Ctrl+Shift+X and the Markdown import
   write `{-text-}`. Before, they could write `{~text~}`, which is subscript.
   Existing posts are not changed.

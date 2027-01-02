@@ -266,7 +266,7 @@ class Plugin
         $link = '\[' . $name . '\](?:\([^\s()]+\)|\{[^{}\n]+\})'
             . '(?!(?:[^\[]++|\[(?!/?' . $name . '[\s\]]))*+\[/' . $name . '\])';
         // The label of an image becomes an attribute, which cannot hold the quotes of a shortcode
-        $image = '!\[(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\][(\[]';
+        $image = '(?<!\\\\)(?:\\\\\\\\)*+!\[(?!/' . $name . '\])(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\][(\[]';
         // Same length, so the offsets fit the content
         $searchable = $content;
         foreach ([self::CODE_PATTERN, $link, $image] as $pattern) {

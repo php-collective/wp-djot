@@ -216,6 +216,16 @@ class PluginTest extends TestCase
         $this->assertStringContainsString('[djot]*y*[/djot]', $html);
     }
 
+    public function testExclamationMarkBeforeABracketIsNotAlwaysAnImage(): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $html = $plugin->restoreShortcodes($plugin->filterContent("[djot]Look![/djot][1](/docs)\n\n\\![see [djot]*x*[/djot]](/a)"));
+
+        $this->assertStringContainsString('[djot]Look![/djot]<a href="/docs">1</a>', $html);
+        $this->assertStringContainsString('!<a href="/a">see [djot]*x*[/djot]</a>', $html);
+    }
+
     public function testLinkNamedLikeTheShortcodeStaysALink(): void
     {
         $plugin = $this->pluginWith([]);

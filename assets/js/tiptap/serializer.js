@@ -24,13 +24,15 @@
  */
 export function serializeToDjot(doc, loadedBlocks = null) {
     let output = '';
-    const headingAttributes = new Set();
+    // Ids of the headings written so far or kept as authored
+    const headingIds = new Set();
 
     function serializeNode(node, depth = 0) {
         if (!node) return;
 
         switch (node.type) {
             case 'doc':
+                collectKeptHeadingIds(node);
                 (node.content || []).forEach((child, i) => {
                     serializeNode(child, depth);
                     // Add blank line between all blocks to keep them separate
@@ -62,14 +64,17 @@ export function serializeToDjot(doc, loadedBlocks = null) {
                     output += ensureTrailingNewline(node.attrs.djotSrc);
                     break;
                 }
-                const level = Math.max(1, (node.attrs?.level || 1) - (node.attrs?.djotLevelShift || 0));
-                // A trailing {#id} is not part of the editable text
-                const trailing = (node.attrs?.djotSrc || '').match(/^#.*\s(\{[^{}]*\})\s*$/);
+                const authored = node.attrs?.djotLevel;
+                const level = authored?.rendered === node.attrs?.level ? authored.source : node.attrs?.level || 1;
+                const trailing = trailingAttributes(node);
+                const id = headingId(trailing);
                 output += '#'.repeat(level) + ' ' + serializeInline(node.content).trimEnd();
                 // Both halves of a split heading carry the source
-                if (trailing && !headingAttributes.has(trailing[1])) {
-                    headingAttributes.add(trailing[1]);
-                    output += ' ' + trailing[1];
+                if (trailing && !headingIds.has(id)) {
+                    output += ' ' + trailing;
+                }
+                if (id) {
+                    headingIds.add(id);
                 }
                 output += '\n';
                 break;
@@ -221,6 +226,27 @@ export function serializeToDjot(doc, loadedBlocks = null) {
         }
     }
 
+    /**
+     * The trailing {#id} of a heading, which is not part of its editable text
+     */
+    function trailingAttributes(heading) {
+        return (heading.attrs?.djotSrc || '').match(/^#.*\s(\{[^{}]*\})\s*$/)?.[1] || '';
+    }
+
+    function headingId(attributes) {
+        return attributes.match(/#([^\s}]+)/)?.[1];
+    }
+
+    function collectKeptHeadingIds(node) {
+        if (node.type === 'heading' && canUseRoundTripSource(node)) {
+            const id = headingId(trailingAttributes(node));
+            if (id) {
+                headingIds.add(id);
+            }
+        }
+        (node.content || []).forEach(collectKeptHeadingIds);
+    }
+
     function serializeTable(table) {
         const rows = table.content || [];
         if (rows.length === 0) return;
@@ -232,9 +258,9 @@ export function serializeToDjot(doc, loadedBlocks = null) {
         // A merged cell knows only the alignment of its first column, so the others come from the rows below
         let below = [];
         for (let i = lines.length - 1; i >= 0; i--) {
-            const { alignments, isHeader } = lines[i];
-            below = lines[i].texts.map((text, column) => (column in alignments ? alignments[column] : below[column] ?? null));
-            lines[i].alignments = below;
+            const { alignments, isHeader, spanAlignments } = lines[i];
+            below = lines[i].texts.map((text, column) => (column in alignments ? alignments[column] : below[column]));
+            lines[i].alignments = below.map((align, column) => (align === undefined ? spanAlignments[column] : align));
             if (isHeader) {
                 below = [];
             }
@@ -267,8 +293,10 @@ export function serializeToDjot(doc, loadedBlocks = null) {
         const lines = [];
         // Rows still covered by a cell above, per column
         const spanned = [];
-        const isCovered = () => spanned.length > 0 && spanned.every(left => left > 0);
-        const addLine = cells => {
+        // Alignment of the cell that fills or covers the column
+        const spanAlignments = [];
+        rows.forEach(row => {
+            const cells = row.content || [];
             const texts = [];
             const alignments = [];
             const fillSpanned = () => {
@@ -286,27 +314,17 @@ export function serializeToDjot(doc, loadedBlocks = null) {
                 texts.push(serializeCell(cell), ...Array(colspan - 1).fill('<'));
                 for (let i = column; i < column + colspan; i++) {
                     spanned[i] = (cell.attrs?.rowspan || 1) - 1;
+                    spanAlignments[i] = alignments[column];
                 }
             });
             fillSpanned();
             lines.push({
                 texts,
                 alignments,
+                spanAlignments: [...spanAlignments],
                 isHeader: cells.length > 0 && cells.every(cell => cell.type === 'tableHeader'),
             });
-        };
-
-        rows.forEach(row => {
-            const cells = row.content || [];
-            // djot-php renders no row for a line that holds only `^`
-            while (cells.length > 0 && isCovered()) {
-                addLine([]);
-            }
-            addLine(cells);
         });
-        while (isCovered()) {
-            addLine([]);
-        }
 
         return lines;
     }
@@ -461,7 +479,8 @@ export function serializeToDjot(doc, loadedBlocks = null) {
 
     function isAutolink(node) {
         const link = (node.marks || []).find(m => m.type === 'link');
-        return Boolean(link?.attrs?.djotAutolink) && node.text === link.attrs.href;
+        return Boolean(link?.attrs?.djotAutolink) && node.text === link.attrs.href
+            && !node.marks.some(m => m.type === 'code');
     }
 
     /**

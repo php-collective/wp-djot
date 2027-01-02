@@ -25,12 +25,12 @@ export const DjotRoundTripSource = Extension.create({
             {
                 types: ['heading'],
                 attributes: {
-                    // Levels added by the "Heading Level Shift" setting
-                    djotLevelShift: {
-                        default: 0,
+                    // The "Heading Level Shift" setting renders another level than the authored one
+                    djotLevel: {
+                        default: null,
                         parseHTML: element => {
                             const source = parseInt(element.getAttribute('data-djot-source-level'), 10);
-                            return source ? parseInt(element.tagName.charAt(1), 10) - source : 0;
+                            return source ? { source, rendered: parseInt(element.tagName.charAt(1), 10) } : null;
                         },
                         renderHTML: () => ({}),
                     },

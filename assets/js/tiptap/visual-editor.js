@@ -45,7 +45,7 @@ export async function initVisualEditor(container, initialContent, onChange) {
                 placeholder: 'Start typing...',
             }),
         ],
-        content: initialContent || '<p></p>',
+        content: addCoveredRows(initialContent) || '<p></p>',
         onUpdate: () => {
             if (onChange) {
                 onChange(getDjot());
@@ -59,7 +59,7 @@ export async function initVisualEditor(container, initialContent, onChange) {
         editor: editorInstance,
         getDjot,
         getHTML: () => editorInstance.getHTML(),
-        setContent: (html) => editorInstance.commands.setContent(html),
+        setContent: (html) => editorInstance.commands.setContent(addCoveredRows(html)),
         destroy: () => {
             editorInstance.destroy();
             if (latestEditor === editorInstance) {
@@ -103,6 +103,58 @@ export async function initVisualEditor(container, initialContent, onChange) {
         // Check if mark/node is active
         isActive: (name, attrs) => editorInstance.isActive(name, attrs),
     };
+}
+
+/**
+ * Add the table rows that hold only covered cells. djot-php renders none for them,
+ * and the editor would repair the table by moving cells.
+ *
+ * @param {string} html - Rendered HTML
+ * @returns {string} The same HTML unless a row is missing
+ */
+function addCoveredRows(html) {
+    if (!/rowspan=/i.test(html || '')) {
+        return html;
+    }
+
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    let changed = false;
+    body.querySelectorAll('table').forEach(table => {
+        // Rows still covered by a cell above, per column
+        let spanned = [];
+        const isCovered = () => spanned.length > 0 && spanned.every(left => left > 0);
+        const skipRow = () => {
+            spanned = spanned.map(left => left - 1);
+            changed = true;
+            return document.createElement('tr');
+        };
+        let last = null;
+
+        [...table.rows].forEach(row => {
+            while (row.cells.length > 0 && isCovered()) {
+                row.before(skipRow());
+            }
+            let column = 0;
+            const next = spanned.map(left => Math.max(0, left - 1));
+            [...row.cells].forEach(cell => {
+                while (spanned[column] > 0) {
+                    column++;
+                }
+                for (let i = 0; i < cell.colSpan; i++) {
+                    next[column++] = cell.rowSpan - 1;
+                }
+            });
+            spanned = next;
+            last = row;
+        });
+        while (isCovered()) {
+            const row = skipRow();
+            last.after(row);
+            last = row;
+        }
+    });
+
+    return changed ? body.innerHTML : html;
 }
 
 /**

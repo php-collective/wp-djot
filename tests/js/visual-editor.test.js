@@ -106,6 +106,37 @@ describe('Visual editor serialization', () => {
       expect(instance.getDjot()).toBe('## a {#x}\n\n## b');
     });
 
+    it('does not repeat the id when one half of a split heading is the original', async () => {
+      const editor = await load('<h1 data-djot-src="# ab {#x}" data-djot-plain="ab">ab</h1>');
+      editor.commands.insertContentAt(3, 'cd');
+      editor.chain().setTextSelection(3).splitBlock().run();
+      expect(instance.getDjot()).toBe('# ab {#x}\n\n# cd');
+    });
+
+    it('keeps a class that two headings share', async () => {
+      const editor = await load('<h1 data-djot-src="# a {.n}" data-djot-plain="a">a</h1><h1 data-djot-src="# b {.n}" data-djot-plain="b">b</h1>');
+      editor.commands.insertContentAt(5, 'c');
+      editor.commands.insertContentAt(2, 'c');
+      expect(instance.getDjot()).toBe('# ac {.n}\n\n# bc {.n}');
+    });
+
+    it.each([
+      ['<h2 data-djot-source-level="1" data-djot-src="# T" data-djot-plain="T">T</h2>'],
+      ['<p>T</p>'],
+      ['<h6 data-djot-source-level="6" data-djot-src="###### T" data-djot-plain="T">T</h6>'],
+    ])('saves the heading level picked in the toolbar: %s', async html => {
+      const editor = await load(html);
+      editor.chain().setTextSelection(1).toggleHeading({ level: 3 }).run();
+      expect(instance.getDjot()).toBe('### T');
+    });
+
+    it('keeps the link of an automatic link turned into code', async () => {
+      const url = 'https://example.com';
+      const editor = await load(`<p><a href="${url}" data-djot-autolink="1">${url}</a></p>`);
+      editor.chain().selectAll().toggleCode().run();
+      expect(instance.getDjot()).toBe('[`' + url + '`](' + url + ')');
+    });
+
     it('uses braces when the marked text ends in a space', async () => {
       const editor = await load('<p data-djot-src="one two" data-djot-plain="one two">one two</p>');
       editor.chain().setTextSelection({ from: 1, to: 5 }).toggleBold().run();
@@ -148,6 +179,17 @@ describe('Visual editor serialization', () => {
   it('writes a row that is covered completely', async () => {
     await load('<table><tr><td rowspan="2" colspan="2">1</td></tr><tr><td>a</td><td>b</td></tr><tr><td rowspan="2" colspan="2">2</td></tr></table>');
     expect(instance.getDjot()).toBe('| 1 | < |\n| ^ | ^ |\n| a | b |\n| 2 | < |\n| ^ | ^ |');
+  });
+
+  it('keeps a completely covered row when a cell is edited', async () => {
+    const editor = await load('<table><tr><td rowspan="2" colspan="2">1</td></tr><tr><td>a</td><td>b</td></tr><tr><td rowspan="2" colspan="2">2</td></tr></table>');
+    editor.commands.insertContentAt(4, '!');
+    expect(instance.getDjot()).toBe('| !1 | < |\n| ^ | ^ |\n| a | b |\n| 2 | < |\n| ^ | ^ |');
+  });
+
+  it('keeps the alignment when every row spans the same columns', async () => {
+    await load('<table data-djot-col-widths="3,3"><tr><th colspan="2" style="text-align: left;">A</th></tr><tr><td colspan="2" style="text-align: left;">1</td></tr></table>');
+    expect(instance.getDjot()).toBe('| A | < |\n|:---|:---|\n| 1 | < |');
   });
 
   it('keeps two editors apart', async () => {

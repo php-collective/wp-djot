@@ -35,7 +35,7 @@ class Migrator
 
     public function __construct()
     {
-        $this->htmlConverter = new HtmlToDjot();
+        $this->htmlConverter = new WordPressHtmlToDjot();
         $this->markdownConverter = new MarkdownToDjot();
     }
 

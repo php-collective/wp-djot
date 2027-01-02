@@ -261,10 +261,13 @@ class Plugin
             return $content;
         }
 
+        // A link [djot](url) or a span [djot]{.class} is no shortcode, unless an end tag follows
+        $name = preg_quote($tag, '#');
+        $link = '\[' . $name . '\](?:\([^\s()]+\)|\{[^{}\n]+\})'
+            . '(?!(?:[^\[]++|\[(?!/?' . $name . '[\s\]]))*+\[/' . $name . '\])';
         // Same length, so the offsets fit the content
         $searchable = preg_replace_callback(
-            // A link [djot](url) or a span [djot]{.class} is not a shortcode
-            '#' . self::CODE_PATTERN . '|\[' . preg_quote($tag, '#') . '\](?:\([^\s()]+\)|\{[^{}\n]+\})#ms',
+            '#' . self::CODE_PATTERN . '|' . $link . '#ms',
             static fn (array $matches): string => str_replace('[', ' ', $matches[0]),
             $content,
         ) ?? $content;
@@ -275,13 +278,15 @@ class Plugin
         $cursor = 0;
         foreach ($matches as $match) {
             [$text, $offset] = $match[0];
-            if (!str_ends_with($text, '[/' . $tag . ']')) {
+            $hasBody = ($match[5][1] ?? -1) >= 0;
+            $isEscaped = $match[1][0] === '[' && ($match[6][0] ?? '') === ']';
+            if (!$hasBody || $isEscaped) {
                 continue;
             }
-            // [[djot]] is an escaped shortcode, and the text of a heading becomes its id
+            // The text of a heading becomes its id
             $lineBreak = strrpos($content, "\n", $offset - strlen($content));
             $lineStart = $lineBreak === false ? 0 : $lineBreak + 1;
-            if (str_starts_with($text, '[[') || preg_match('/\G[ \t>]*#{1,6}[ \t]/', $content, $heading, 0, $lineStart)) {
+            if (preg_match('/\G[ \t>]*#{1,6}[ \t]/', $content, $heading, 0, $lineStart)) {
                 continue;
             }
             $placeholder = $key . $this->shortcodeCount++ . 'MARK';
@@ -304,15 +309,15 @@ class Plugin
 
         // The filter can run nested, so take only the shortcodes of this content
         return preg_replace_callback(
-            '#<p>(WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK)</p>|WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK#',
+            '#WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK#',
             function (array $matches): string {
-                $placeholder = $matches[1] ?? $matches[0];
-                $shortcode = $this->shortcodes[$placeholder] ?? $matches[0];
-                unset($this->shortcodes[$placeholder]);
+                $shortcode = $this->shortcodes[$matches[0]] ?? $matches[0];
+                unset($this->shortcodes[$matches[0]]);
 
                 return $shortcode;
             },
-            $content,
+            // A shortcode renders a div, which a paragraph cannot contain
+            preg_replace('#<p>((?:WPDJOTSHORTCODE[0-9a-f]{12}N\d+MARK\s*)+)</p>#', '$1', $content) ?? $content,
         ) ?? $content;
     }
 

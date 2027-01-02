@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WpDjot\Test\TestCase;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WP_REST_Request;
 use WpDjot\Blocks\DjotBlock;
@@ -161,7 +162,27 @@ class PluginTest extends TestCase
         $plugin = $this->pluginWith([]);
         $source = '[djot]a[/djot][djot]b[/djot]';
 
-        $this->assertSame("<p>{$source}</p>", self::inner($plugin->restoreShortcodes($plugin->filterContent($source))));
+        $this->assertSame($source, self::inner($plugin->restoreShortcodes($plugin->filterContent($source))));
+    }
+
+    #[DataProvider('provideShortcodes')]
+    public function testShortcodeBodyStaysDjot(string $source): void
+    {
+        $plugin = $this->pluginWith([]);
+
+        $this->assertStringContainsString($source, $plugin->restoreShortcodes($plugin->filterContent('a ' . $source)));
+    }
+
+    /**
+     * @return array<array{string}>
+     */
+    public static function provideShortcodes(): array
+    {
+        return [
+            ['[djot](note) *hello*[/djot]'],
+            ['[djot]{.red}' . "\n" . '*hello*[/djot]'],
+            ['[note: [djot]*note*[/djot]]'],
+        ];
     }
 
     public function testLinkNamedLikeTheShortcodeStaysALink(): void
